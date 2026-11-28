@@ -31,7 +31,10 @@ Key configuration parameters:
 - `FERNET_KEY`: 32-byte URL-safe base64-encoded key used to encrypt GitHub personal access tokens at rest.
 - `GITHUB_CLIENT_ID` / `GITHUB_CLIENT_SECRET`: GitHub OAuth application credentials.
 - `WEBHOOK_BASE_URL`: Public or tunneling URL for GitHub webhook callbacks.
+- `AI_API_BASE_URL` / `AI_MODEL`: Required base URL and model identifier for an OpenAI-compatible Chat Completions API. `AI_API_KEY` is optional for local providers that do not require authentication; `AI_TIMEOUT_SECONDS` controls the request timeout. Planning, commit matching, and completion judging fail explicitly when the endpoint is unconfigured or returns invalid output.
 - `DISCORD_WEBHOOK_URL` / `SLACK_WEBHOOK_URL`: Optional outbound chat notification webhooks.
+
+The AI integration uses the provider-neutral Chat Completions request format and can target any compatible hosted or local endpoint by changing these settings. The configured model must support JSON object response formatting.
 
 ---
 
