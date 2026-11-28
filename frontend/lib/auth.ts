@@ -8,6 +8,19 @@ const LAST_ROLE_KEY = "codecanopy.last-role";
 
 export type UserRole = "student" | "mentor";
 
+const OAUTH_STATE_KEY = "codecanopy.oauth-state";
+const OAUTH_REDIRECT_KEY = "codecanopy.oauth-redirect";
+
+function safeInternalRedirect(value?: string): string | undefined {
+  if (!value || !value.startsWith("/") || value.startsWith("//") || value.includes("\\")) {
+    return undefined;
+  }
+  const resolved = new URL(value, window.location.origin);
+  return resolved.origin === window.location.origin
+    ? `${resolved.pathname}${resolved.search}${resolved.hash}`
+    : undefined;
+}
+
 export type CurrentUser = {
   name: string;
   avatar: string | null;
@@ -50,10 +63,23 @@ export async function signInWithGitHub(
     return;
   }
 
-  // Real GitHub OAuth remains available when NEXT_PUBLIC_USE_MOCK is false.
-  // Pass chosen role and redirect as query parameters so backend can associate or record it.
-  const redirectQuery = redirectTo ? `&redirect=${encodeURIComponent(redirectTo)}` : "";
-  window.location.assign(`${api.githubLoginUrl(role)}${redirectQuery}`);
+  const state = crypto.randomUUID();
+  const internalRedirect = safeInternalRedirect(redirectTo);
+  window.sessionStorage.setItem(OAUTH_STATE_KEY, state);
+  if (internalRedirect) window.sessionStorage.setItem(OAUTH_REDIRECT_KEY, internalRedirect);
+  else window.sessionStorage.removeItem(OAUTH_REDIRECT_KEY);
+  window.location.assign(api.githubLoginUrl(role, state));
+}
+
+export function consumeOAuthReturn(state: string | null): { valid: boolean; redirect?: string } {
+  const expectedState = window.sessionStorage.getItem(OAUTH_STATE_KEY);
+  const isValid = Boolean(state && expectedState && state === expectedState);
+  const redirect = isValid
+    ? safeInternalRedirect(window.sessionStorage.getItem(OAUTH_REDIRECT_KEY) ?? undefined)
+    : undefined;
+  window.sessionStorage.removeItem(OAUTH_STATE_KEY);
+  window.sessionStorage.removeItem(OAUTH_REDIRECT_KEY);
+  return { valid: isValid, redirect };
 }
 
 export function getCurrentUser(): CurrentUser | null {

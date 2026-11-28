@@ -1,4 +1,5 @@
 from unittest.mock import AsyncMock, patch
+from urllib.parse import parse_qs, urlparse
 
 import pytest
 from httpx import AsyncClient, Response
@@ -27,20 +28,31 @@ def test_jwt_create_and_decode():
 
 
 @pytest.mark.asyncio
-async def test_github_login_redirect(client: AsyncClient):
-    """GET /auth/github/login should redirect to GitHub with required scopes."""
-    response = await client.get("/auth/github/login", follow_redirects=False)
+async def test_github_login_redirect(client: AsyncClient, monkeypatch):
+    """GET /auth/github/login preserves the frontend's OAuth state."""
+    from app.config import settings
+
+    monkeypatch.setattr(settings, "GITHUB_CLIENT_ID", "test-client")
+    response = await client.get(
+        "/auth/github/login?state=oauth-state-1234567890",
+        follow_redirects=False,
+    )
     assert response.status_code in (302, 307)
     location = response.headers["location"]
     assert "github.com/login/oauth/authorize" in location
-    assert "read:user" in location
-    assert "public_repo" in location
+    query = parse_qs(urlparse(location).query)
+    assert set(query["scope"][0].split()) == {"read:user", "public_repo"}
+    assert query["state"] == ["oauth-state-1234567890"]
 
 
 @pytest.mark.asyncio
-async def test_github_callback_success(client: AsyncClient):
+async def test_github_callback_success(client: AsyncClient, monkeypatch):
     """GET /auth/github/callback exchanges code, creates user, and returns JWT."""
     fake_code = "gh_code_abc123"
+    from app.config import settings
+
+    monkeypatch.setattr(settings, "GITHUB_CLIENT_ID", "test-client")
+    monkeypatch.setattr(settings, "GITHUB_CLIENT_SECRET", "test-secret")
 
     mock_client = AsyncMock()
     mock_client.post.return_value = Response(
@@ -65,6 +77,19 @@ async def test_github_callback_success(client: AsyncClient):
         assert data["token_type"] == "bearer"
         assert data["user"]["github_id"] == 88888
         assert data["user"]["username"] == "octocat"
+
+
+@pytest.mark.asyncio
+async def test_github_login_requires_oauth_configuration(client: AsyncClient, monkeypatch):
+    from app.config import settings
+
+    monkeypatch.setattr(settings, "GITHUB_CLIENT_ID", "")
+    response = await client.get(
+        "/auth/github/login?state=oauth-state-1234567890",
+        follow_redirects=False,
+    )
+    assert response.status_code == 503
+    assert response.json()["detail"] == "GitHub OAuth is not configured"
 
 
 @pytest.mark.asyncio

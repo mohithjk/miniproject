@@ -709,15 +709,6 @@ export function createMockInvite(
   return newInvite;
 }
 
-export function resendMockInvite(id: number): ProjectInvite {
-  const target = mockInvites.find((i) => i.id === id);
-  if (!target) {
-    throw new Error("Invite not found.");
-  }
-  target.last_sent_at = new Date().toISOString();
-  return target;
-}
-
 export function revokeMockInvite(id: number): ProjectInvite {
   const target = mockInvites.find((i) => i.id === id);
   if (!target) {

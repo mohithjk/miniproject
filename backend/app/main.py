@@ -6,6 +6,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.auth import auth_router
 from app.config import settings
 from app.db import get_db
+from app.routers.invites import router as invites_router
 from app.routers.members import router as members_router
 from app.routers.nodes import router as nodes_router
 from app.routers.notifications import router as notifications_router
@@ -34,6 +35,7 @@ app.add_middleware(
 # Register routers
 app.include_router(auth_router)
 app.include_router(projects_router)
+app.include_router(invites_router)
 app.include_router(members_router)
 app.include_router(plan_router)
 app.include_router(tree_router)

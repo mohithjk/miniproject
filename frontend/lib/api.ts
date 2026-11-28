@@ -20,7 +20,6 @@ import {
   mockUser,
   regenerateMockSummary,
   removeMockMember,
-  resendMockInvite,
   revokeMockInvite,
   saveMockPlan,
   updateMockSummary,
@@ -95,9 +94,11 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
 }
 
 export const api = {
-  githubLoginUrl(role?: string) {
-    const query = role ? `?role=${encodeURIComponent(role)}` : "";
-    return `${apiBaseUrl()}/auth/github/login${query}`;
+  githubLoginUrl(role?: string, state?: string) {
+    const query = new URLSearchParams();
+    if (role) query.set("role", role);
+    if (state) query.set("state", state);
+    return `${apiBaseUrl()}/auth/github/login?${query.toString()}`;
   },
 
   exchangeGithubCode(code: string) {
@@ -422,17 +423,13 @@ export const api = {
     }
     return request<ProjectInvite>(`/projects/${projectId}/invites`, {
       method: "POST",
-      body: JSON.stringify(params),
-    });
-  },
-
-  async resendInvite(id: number) {
-    if (useMockData) {
-      await new Promise((resolve) => setTimeout(resolve, 300));
-      return resendMockInvite(id);
-    }
-    return request<ProjectInvite>(`/invites/${id}/resend`, {
-      method: "POST",
+      body: JSON.stringify({
+        type: params.type,
+        github_username: params.githubUsername,
+        role: params.role,
+        expires_in: params.expiresIn,
+        max_uses: params.maxUses,
+      }),
     });
   },
 

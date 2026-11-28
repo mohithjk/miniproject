@@ -283,6 +283,9 @@ export function InviteTeammateModal({
         {/* Tab A Content */}
         {activeTab === "username" && (
           <form className="invite-tab-content" onSubmit={handleSendUsernameInvite}>
+            <p className="link-explainer">
+              Creates a link restricted to that GitHub account. Copy and share the link from the pending invites list.
+            </p>
             <div className="invite-form-group">
               <label htmlFor="github-username">GitHub username</label>
               <div className="username-input-wrapper">
@@ -356,7 +359,7 @@ export function InviteTeammateModal({
                 disabled={sendingUsername || isRateLimited || !cleanUsername}
                 type="submit"
               >
-                {sendingUsername ? "Sending invite..." : "Send invite"}
+                {sendingUsername ? "Creating invite..." : "Create invite"}
               </button>
             </div>
           </form>

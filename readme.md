@@ -35,6 +35,7 @@ Key configuration parameters:
 - `DISCORD_WEBHOOK_URL` / `SLACK_WEBHOOK_URL`: Optional outbound chat notification webhooks.
 
 AI provider setup, settings, implementation, and tests are kept in the repository-root [`ai/`](ai/) folder; see [`ai/README.md`](ai/README.md) for configuration. Backend jobs call that package as part of the application workflow.
+GitHub username invitations are account-restricted links that project members copy and share manually; email delivery is not configured. OAuth sign-in validates its callback state and returns invitees to their original invite link.
 
 The web frontend is in `frontend/` (available on the `frontend` branch). Copy `frontend/.env.example` to `frontend/.env.local`, configure the backend `.env` values above and the AI provider settings in `ai/README.md`, and register `http://localhost:3000/auth/callback` as the GitHub OAuth callback URL. With PostgreSQL running, start the backend API and worker as below, then run `npm ci` and `npm run dev` from `frontend/`; open `http://localhost:3000`. Real mode is enabled by default so repository planning uses the configured backend AI instead of mock data. In real mode, repository connection opens the plan review directly because this backend generates the plan but does not currently implement the frontend's separate README-summary endpoints; the summary review remains part of the mock demo.
 

@@ -12,7 +12,6 @@ import {
   Eye,
   Mail,
   Plus,
-  RefreshCw,
   Trash2,
   Users,
   X,
@@ -39,16 +38,6 @@ function formatRelativeTime(isoString?: string): string {
     return `${days}d ago`;
   } catch {
     return "";
-  }
-}
-
-function canResend(lastSentAt?: string): boolean {
-  if (!lastSentAt) return true;
-  try {
-    const elapsed = Date.now() - new Date(lastSentAt).getTime();
-    return elapsed > 60000; // 1 minute cooldown
-  } catch {
-    return true;
   }
 }
 
@@ -163,17 +152,6 @@ export default function ProjectMembersPage() {
     const label = newInvite.github_username ? `@${newInvite.github_username}` : "Invite link";
     setToastMessage(`Invite created for ${label}`);
     setTimeout(() => setToastMessage(null), 4000);
-  }
-
-  async function handleResendInvite(inviteId: number) {
-    try {
-      const updated = await api.resendInvite(inviteId);
-      setInvites((prev) => prev.map((i) => (i.id === inviteId ? updated : i)));
-      setToastMessage("Invite resent.");
-      setTimeout(() => setToastMessage(null), 3000);
-    } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : "Failed to resend invite.");
-    }
   }
 
   async function handleRevokeInvite(inviteId: number) {
@@ -424,7 +402,6 @@ export default function ProjectMembersPage() {
                     const isUsername = invite.type === "username";
                     const label = isUsername ? `@${invite.github_username}` : "Invite link";
                     const isExpired = invite.status === "expired" || new Date() > new Date(invite.expires_at);
-                    const resendReady = canResend(invite.last_sent_at);
 
                     return (
                       <li className="pending-invite-row" key={invite.id}>
@@ -450,20 +427,6 @@ export default function ProjectMembersPage() {
                         </span>
 
                         <div className="pending-actions">
-                          {isUsername && (
-                            <button
-                              aria-label="Resend invite"
-                              className="pending-action-btn"
-                              disabled={!resendReady}
-                              onClick={() => handleResendInvite(invite.id)}
-                              title={resendReady ? "Resend invite" : "Wait 1 minute before resending"}
-                              type="button"
-                            >
-                              <RefreshCw aria-hidden="true" size={13} />
-                              <span>Resend</span>
-                            </button>
-                          )}
-
                           <button
                             aria-label="Copy invite link"
                             className="pending-action-btn"

@@ -1,6 +1,7 @@
 """Authentication, token encryption, JWT handling, and GitHub OAuth endpoints."""
 from datetime import datetime, timedelta, timezone
 from typing import Optional
+from urllib.parse import urlencode
 
 import httpx
 import jwt
@@ -178,13 +179,22 @@ async def require_member(
 
 # --- GitHub OAuth Endpoints ---
 @auth_router.get("/github/login")
-async def github_login():
+async def github_login(state: str):
     """Redirect user to GitHub OAuth authorize screen."""
-    github_auth_url = (
-        "https://github.com/login/oauth/authorize"
-        f"?client_id={settings.GITHUB_CLIENT_ID}"
-        f"&redirect_uri={settings.GITHUB_REDIRECT_URI}"
-        "&scope=read:user%20public_repo"
+    if not settings.GITHUB_CLIENT_ID:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="GitHub OAuth is not configured",
+        )
+    if len(state) < 16 or len(state) > 128:
+        raise HTTPException(status_code=400, detail="Invalid OAuth state")
+    github_auth_url = "https://github.com/login/oauth/authorize?" + urlencode(
+        {
+            "client_id": settings.GITHUB_CLIENT_ID,
+            "redirect_uri": settings.GITHUB_REDIRECT_URI,
+            "scope": "read:user public_repo",
+            "state": state,
+        }
     )
     return RedirectResponse(url=github_auth_url)
 
@@ -195,6 +205,12 @@ async def github_callback(
     db: AsyncSession = Depends(get_db),
 ):
     """Exchange GitHub OAuth code for access token, upsert user, and return JWT."""
+    if not settings.GITHUB_CLIENT_ID or not settings.GITHUB_CLIENT_SECRET:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="GitHub OAuth is not configured",
+        )
+
     token_url = "https://github.com/login/oauth/access_token"
     token_payload = {
         "client_id": settings.GITHUB_CLIENT_ID,

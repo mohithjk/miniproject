@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Brand } from "@/components/Brand";
 import { api } from "@/lib/api";
+import { consumeOAuthReturn } from "@/lib/auth";
 import { saveSession } from "@/lib/session";
 
 export default function AuthCallbackPage() {
@@ -18,16 +19,26 @@ export default function AuthCallbackPage() {
 
     const searchParams = new URLSearchParams(window.location.search);
     const code = searchParams.get("code");
+    const oauthError = searchParams.get("error_description");
+    const oauthReturn = consumeOAuthReturn(searchParams.get("state"));
     window.history.replaceState({}, document.title, window.location.pathname);
+    if (oauthError) {
+      setError(oauthError);
+      return;
+    }
+    if (!oauthReturn.valid) {
+      setError("GitHub sign-in could not be verified. Please try again.");
+      return;
+    }
     if (!code) {
-      setError(searchParams.get("error_description") || "GitHub did not return a sign-in code.");
+      setError("GitHub did not return a sign-in code.");
       return;
     }
 
     api.exchangeGithubCode(code)
       .then(({ access_token, user }) => {
         saveSession(access_token, user);
-        router.replace("/dashboard");
+        router.replace(oauthReturn.redirect || "/dashboard");
       })
       .catch((callbackError: unknown) => {
         setError(callbackError instanceof Error ? callbackError.message : "Could not finish GitHub sign-in.");
