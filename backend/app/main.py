@@ -7,6 +7,7 @@ from app.auth import auth_router
 from app.config import settings
 from app.db import get_db
 from app.routers.members import router as members_router
+from app.routers.invites import router as invites_router
 from app.routers.nodes import router as nodes_router
 from app.routers.notifications import router as notifications_router
 from app.routers.plan import router as plan_router
@@ -35,6 +36,7 @@ app.add_middleware(
 app.include_router(auth_router)
 app.include_router(projects_router)
 app.include_router(members_router)
+app.include_router(invites_router)
 app.include_router(plan_router)
 app.include_router(tree_router)
 app.include_router(nodes_router)

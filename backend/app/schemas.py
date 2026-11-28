@@ -52,6 +52,72 @@ class MemberResponse(BaseModel):
 
     model_config = ConfigDict(from_attributes=True)
 
+# Invitation Schemas
+class InviteTypeEnum(str, Enum):
+    username = "username"
+    link = "link"
+    mentor = "mentor"
+
+
+class InviteCreate(BaseModel):
+    type: InviteTypeEnum
+    github_username: Optional[str] = Field(
+        default=None,
+        alias="githubUsername",
+    )
+    role: Optional[RoleEnum] = None
+    expires_in: str = Field(default="7d", alias="expiresIn")
+    max_uses: Optional[int] = Field(default=5, alias="maxUses")
+
+    model_config = ConfigDict(populate_by_name=True)
+
+
+class InviteResponse(BaseModel):
+    id: int
+    project_id: int
+    type: str
+    github_username: Optional[str] = None
+    role: Optional[str] = None
+    token: str
+    status: str
+    created_at: datetime
+    expires_at: datetime
+    max_uses: Optional[int] = None
+    uses_count: int = 0
+    invited_by_username: str
+    avatar_url: Optional[str] = None
+    last_sent_at: Optional[datetime] = None
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+class InviteProjectInfo(BaseModel):
+    id: int
+    owner_id: int
+    repo_owner: str
+    repo_name: str
+    plan_status: str
+    status: str
+    created_at: datetime
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+class InviteDetailResponse(BaseModel):
+    invite: InviteResponse
+    project: InviteProjectInfo
+    invited_by: str
+
+
+class InviteAcceptRequest(BaseModel):
+    role: Optional[RoleEnum] = None
+
+
+class InviteAcceptResponse(BaseModel):
+    project: InviteProjectInfo
+    member: MemberResponse
+    is_mentor: bool = False
+
 
 class NodeOwnerUpdate(BaseModel):
     owner_id: Optional[int] = None
