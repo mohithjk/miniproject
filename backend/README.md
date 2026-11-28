@@ -6,6 +6,7 @@ For full setup, running instructions, architecture overview, and API reference, 
 
 ### Quick Commands
 
+- **Expose the repository-root AI package for local runs**: set `PYTHONPATH` to `..` from `backend/` (PowerShell: `$env:PYTHONPATH = ".."`; Bash: `export PYTHONPATH=..`).
 - **Run API server**: `uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload`
 - **Run background worker**: `python -m app.worker`
 - **Run migrations**: `alembic upgrade head`

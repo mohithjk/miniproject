@@ -302,7 +302,7 @@ async def test_plan_generation_failure_and_retry(client: AsyncClient, create_use
         project_id = resp.json()["id"]
 
     # Mock ai_interface.generate_plan to fail
-    with patch("app.ai_interface.generate_plan", side_effect=RuntimeError("AI model timeout")):
+    with patch("ai.ai_interface.generate_plan", side_effect=RuntimeError("AI model timeout")):
         # Direct GET /plan will attempt generation and fail
         get_resp = await client.get(f"/projects/{project_id}/plan", headers=headers)
         assert get_resp.status_code == 500

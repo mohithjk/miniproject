@@ -2,11 +2,11 @@
 import re
 from typing import Any, Optional
 
+from ai import ai_interface
 from fastapi import HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app import ai_interface
 from app.config import settings
 from app.models import Commit, Event, Job, Node, NodeCommit, Project
 from app.services.notify import create_notification

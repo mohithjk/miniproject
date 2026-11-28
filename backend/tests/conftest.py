@@ -86,7 +86,7 @@ def mock_ai_provider(monkeypatch):
     monkeypatch.setattr("app.config.settings.AI_API_BASE_URL", "https://ai.test/v1")
     monkeypatch.setattr("app.config.settings.AI_API_KEY", "test-key")
     monkeypatch.setattr("app.config.settings.AI_MODEL", "test-model")
-    monkeypatch.setattr("app.ai_interface.httpx.AsyncClient", MockAIClient)
+    monkeypatch.setattr("ai.ai_interface.httpx.AsyncClient", MockAIClient)
 
 
 @pytest_asyncio.fixture(scope="function")

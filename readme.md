@@ -30,11 +30,15 @@ Key configuration parameters:
 - `SECRET_KEY`: Minimum 32-byte secret used for signing JWT access tokens.
 - `FERNET_KEY`: 32-byte URL-safe base64-encoded key used to encrypt GitHub personal access tokens at rest.
 - `GITHUB_CLIENT_ID` / `GITHUB_CLIENT_SECRET`: GitHub OAuth application credentials.
+- `GITHUB_REDIRECT_URI`: Set this to `http://localhost:3000/auth/callback` for the frontend; register the same URL in your GitHub OAuth app.
 - `WEBHOOK_BASE_URL`: Public or tunneling URL for GitHub webhook callbacks.
 - `AI_API_BASE_URL` / `AI_MODEL`: Required base URL and model identifier for an OpenAI-compatible Chat Completions API. `AI_API_KEY` is optional for local providers that do not require authentication; `AI_TIMEOUT_SECONDS` controls the request timeout. Planning, commit matching, and completion judging fail explicitly when the endpoint is unconfigured or returns invalid output.
 - `DISCORD_WEBHOOK_URL` / `SLACK_WEBHOOK_URL`: Optional outbound chat notification webhooks.
 
 The AI integration uses the provider-neutral Chat Completions request format and can target any compatible hosted or local endpoint by changing these settings. The configured model must support JSON object response formatting.
+The model-backed AI implementation lives in the repository-root `ai/` package (`ai/ai_interface.py`); backend jobs import it while backend configuration and plan schemas remain in `backend/app/`.
+
+The web frontend is in `frontend/` (available on the `frontend` branch). Copy `frontend/.env.example` to `frontend/.env.local`, configure the backend `.env` values above (including GitHub OAuth and AI provider settings), and register `http://localhost:3000/auth/callback` as the GitHub OAuth callback URL. With PostgreSQL running, start the backend API and worker as below, then run `npm ci` and `npm run dev` from `frontend/`; open `http://localhost:3000`. Real mode is enabled by default so repository planning uses the configured backend AI instead of mock data. In real mode, repository connection opens the plan review directly because this backend generates the plan but does not currently implement the frontend's separate README-summary endpoints; the summary review remains part of the mock demo.
 
 ---
 

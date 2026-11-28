@@ -2,8 +2,8 @@ import json
 
 import httpx
 import pytest
+from ai import ai_interface
 
-from app import ai_interface
 from app.config import settings
 
 
@@ -39,7 +39,7 @@ class MockClient:
 def install_response(monkeypatch, content):
     MockClient.content = content
     MockClient.request = None
-    monkeypatch.setattr("app.ai_interface.httpx.AsyncClient", MockClient)
+    monkeypatch.setattr("ai.ai_interface.httpx.AsyncClient", MockClient)
 
 
 def valid_plan():
@@ -109,6 +109,6 @@ async def test_missing_configuration_and_transport_failures_are_explicit(monkeyp
         async def post(self, *args, **kwargs):
             raise httpx.ConnectError("provider unavailable")
 
-    monkeypatch.setattr("app.ai_interface.httpx.AsyncClient", FailingClient)
+    monkeypatch.setattr("ai.ai_interface.httpx.AsyncClient", FailingClient)
     with pytest.raises(ai_interface.AIServiceError, match="AI provider request failed"):
         await ai_interface.judge_completion({}, "", {})

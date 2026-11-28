@@ -29,7 +29,7 @@ class Settings(BaseSettings):
     # GitHub OAuth
     GITHUB_CLIENT_ID: str = ""
     GITHUB_CLIENT_SECRET: str = ""
-    GITHUB_REDIRECT_URI: str = "http://localhost:8000/auth/github/callback"
+    GITHUB_REDIRECT_URI: str = "http://localhost:3000/auth/callback"
 
     # OpenAI-compatible chat completions endpoint; configure for the chosen provider.
     AI_API_BASE_URL: str = ""
