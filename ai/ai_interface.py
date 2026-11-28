@@ -6,7 +6,7 @@ from typing import Any, Literal, Optional
 import httpx
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from app.config import settings
+from ai.config import settings
 from app.schemas import PlanSchema
 
 

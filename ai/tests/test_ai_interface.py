@@ -3,8 +3,7 @@ import json
 import httpx
 import pytest
 from ai import ai_interface
-
-from app.config import settings
+from ai.config import settings
 
 
 class MockResponse:
