@@ -48,6 +48,12 @@ async def create_project(
     # 3. Fetch README and file tree via GitHub API
     readme_text = await github.fetch_readme(token, body.repo_owner, body.repo_name)
     file_tree = await github.fetch_file_tree(token, body.repo_owner, body.repo_name)
+    repository_context = await github.fetch_repository_context(
+        token,
+        body.repo_owner,
+        body.repo_name,
+        file_tree,
+    )
 
     # 4. Generate random secret and register repository webhook
     webhook_secret = secrets.token_hex(20)
@@ -89,6 +95,7 @@ async def create_project(
             "project_id": project.id,
             "readme": readme_text or "",
             "file_tree": file_tree,
+            "repository_context": repository_context,
         },
         status="pending",
         attempts=0,
@@ -131,6 +138,50 @@ async def list_projects(
     result = await db.execute(stmt)
     projects = result.scalars().all()
     return projects
+
+
+@router.get("/{id}/next-work")
+async def get_next_work(
+    id: int,
+    project: Project = Depends(require_member),
+    db: AsyncSession = Depends(get_db),
+):
+    """Use the local AI provider to explain the best next implementation step."""
+    from ai import ai_interface
+    from app.models import Commit, Node
+
+    node_stmt = select(Node).where(Node.project_id == project.id).order_by(Node.id)
+    nodes = (await db.execute(node_stmt)).scalars().all()
+    commit_stmt = (
+        select(Commit)
+        .where(Commit.project_id == project.id)
+        .order_by(Commit.committed_at.desc())
+        .limit(20)
+    )
+    commits = (await db.execute(commit_stmt)).scalars().all()
+
+    node_payload = [
+        {
+            "key": node.key,
+            "title": node.title,
+            "description": node.description,
+            "role": node.role,
+            "done_criteria": node.done_criteria,
+            "path_hints": node.path_hints,
+            "status": node.status,
+        }
+        for node in nodes
+    ]
+    commit_payload = [
+        {
+            "sha": commit.sha,
+            "message": commit.message,
+            "files": commit.files,
+            "author": commit.author_login,
+        }
+        for commit in commits
+    ]
+    return await ai_interface.recommend_next_work(node_payload, commit_payload)
 
 
 @router.get("/{id}", response_model=ProjectResponse)

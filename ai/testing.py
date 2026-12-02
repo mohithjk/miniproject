@@ -63,7 +63,7 @@ def mock_ai_provider(monkeypatch):
         async def post(self, url, headers, json):
             system_prompt = json["messages"][0]["content"]
             user_payload = json_module.loads(json["messages"][1]["content"])
-            if system_prompt.startswith("Create a useful project implementation plan"):
+            if system_prompt.startswith("Create a useful project implementation plan") or system_prompt.startswith("Create a practical implementation plan"):
                 result = plan
             elif system_prompt.startswith("Match the commit"):
                 candidates = user_payload["candidate_nodes"]

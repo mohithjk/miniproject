@@ -88,6 +88,23 @@ async def test_model_outputs_are_rejected_when_graph_or_match_is_invalid(monkeyp
 
 
 @pytest.mark.asyncio
+async def test_recommend_next_work_validates_candidate_node(monkeypatch):
+    install_response(monkeypatch, {
+        "node_key": "n2",
+        "reason": "Its foundation is complete.",
+        "suggested_steps": ["Implement the API route", "Add integration tests"],
+    })
+
+    result = await ai_interface.recommend_next_work(
+        [{"key": "n1", "status": "done"}, {"key": "n2", "status": "ready"}],
+        [],
+    )
+
+    assert result["node_key"] == "n2"
+    assert len(result["suggested_steps"]) == 2
+
+
+@pytest.mark.asyncio
 async def test_missing_configuration_and_transport_failures_are_explicit(monkeypatch):
     monkeypatch.setattr(settings, "AI_API_BASE_URL", "")
     with pytest.raises(ai_interface.AIServiceError, match="AI_API_BASE_URL"):

@@ -29,6 +29,7 @@ import type {
   InviteType,
   Member,
   NodeDetail,
+  NextWorkRecommendation,
   NotificationItem,
   Plan,
   Project,
@@ -317,6 +318,24 @@ export const api = {
   getProjectTree(projectId: number) {
     if (useMockData) return Promise.resolve(getMockProjectTree(projectId));
     return request<ProjectTree>(`/projects/${projectId}/tree`);
+  },
+
+  getNextWork(projectId: number) {
+    if (useMockData) {
+      const tree = getMockProjectTree(projectId);
+      const candidate = tree.nodes.find((node) => node.status === "in_progress")
+        ?? tree.nodes.find((node) => node.status === "ready");
+      return Promise.resolve({
+        node_key: candidate?.key ?? null,
+        reason: candidate
+          ? "This is the most relevant work item currently available to the team."
+          : "The project has no work currently ready for a new start.",
+        suggested_steps: candidate
+          ? [candidate.done_criteria, `Review files under ${candidate.path_hints.join(", ") || "the relevant project paths"}.`]
+          : ["Review completed work", "Approve or add the next project milestone"],
+      });
+    }
+    return request<NextWorkRecommendation>(`/projects/${projectId}/next-work`);
   },
 
   getNodeDetail(nodeId: number) {

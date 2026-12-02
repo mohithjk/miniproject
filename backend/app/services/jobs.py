@@ -74,9 +74,14 @@ async def process_plan_job(job: Job, db: AsyncSession) -> dict[str, Any]:
     project_id = job.payload.get("project_id")
     readme = job.payload.get("readme", "")
     file_tree = job.payload.get("file_tree", [])
+    repository_context = job.payload.get("repository_context", {})
 
     try:
-        plan_data = await ai_interface.generate_plan(readme=readme, file_tree=file_tree)
+        plan_data = await ai_interface.generate_plan(
+            readme=readme,
+            file_tree=file_tree,
+            repository_context=repository_context,
+        )
     except Exception as exc:
         error_msg = f"Plan generation failed: {str(exc)}"
         event = Event(
@@ -521,6 +526,7 @@ async def get_or_generate_draft_plan(project_id: int, db: AsyncSession) -> dict[
         plan_data = await ai_interface.generate_plan(
             readme=proj.readme_text or "" if proj else "",
             file_tree=[],
+            repository_context={},
         )
     except Exception as exc:
         error_msg = f"Plan generation failed: {str(exc)}"

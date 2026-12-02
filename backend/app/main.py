@@ -15,6 +15,7 @@ from app.routers.projects import router as projects_router
 from app.routers.share import router as share_router
 from app.routers.tree import router as tree_router
 from app.routers.webhooks import router as webhooks_router
+from app.routers.demo import router as demo_router
 
 app = FastAPI(
     title=settings.PROJECT_NAME,
@@ -43,6 +44,7 @@ app.include_router(nodes_router)
 app.include_router(notifications_router)
 app.include_router(share_router)
 app.include_router(webhooks_router)
+app.include_router(demo_router)
 
 
 @app.get("/health")

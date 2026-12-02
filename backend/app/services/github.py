@@ -61,6 +61,60 @@ async def fetch_file_tree(token: str, repo_owner: str, repo_name: str) -> list[s
         return [item["path"] for item in tree_data if item.get("type") == "blob"]
 
 
+async def fetch_repository_context(
+    token: str,
+    repo_owner: str,
+    repo_name: str,
+    file_tree: list[str],
+) -> dict[str, Any]:
+    """Fetch a bounded set of repository evidence for AI planning."""
+    preferred = (
+        "package.json", "pyproject.toml", "requirements.txt", "docker-compose.yml",
+        "dockerfile", "readme", "next.config", "vite.config", "tsconfig.json",
+        "manage.py", "main.py", "app.py",
+    )
+    selected: list[str] = []
+    for path in file_tree:
+        lower = path.lower()
+        if lower in preferred or lower.endswith(tuple(preferred)):
+            selected.append(path)
+    if not selected:
+        selected = [
+            path for path in file_tree
+            if path.lower().endswith((".py", ".ts", ".tsx", ".js", ".json", ".yml", ".yaml"))
+        ][:20]
+
+    selected = list(dict.fromkeys(selected))[:25]
+    excerpts: dict[str, str] = {}
+    async with httpx.AsyncClient(timeout=30) as client:
+        try:
+            repo_info = await client.get(
+                f"{GITHUB_API_BASE}/repos/{repo_owner}/{repo_name}",
+                headers=_headers(token),
+            )
+            branch = repo_info.json().get("default_branch", "main") if repo_info.status_code == 200 else "main"
+        except AttributeError:
+            branch = "main"
+        for path in selected:
+            try:
+                response = await client.get(
+                    f"{GITHUB_API_BASE}/repos/{repo_owner}/{repo_name}/contents/{path}",
+                    params={"ref": branch},
+                    headers={**_headers(token), "Accept": "application/vnd.github.raw+json"},
+                )
+                if response.status_code == 200:
+                    text = response.text.replace("\x00", "")[:6000]
+                    excerpts[path] = text
+            except AttributeError:
+                continue
+
+    return {
+        "default_branch": branch,
+        "selected_paths": selected,
+        "source_excerpts": excerpts,
+    }
+
+
 async def fetch_commit(token: str, repo_owner: str, repo_name: str, sha: str) -> dict[str, Any]:
     """Fetch detailed commit information including modified/added files."""
     url = f"{GITHUB_API_BASE}/repos/{repo_owner}/{repo_name}/commits/{sha}"

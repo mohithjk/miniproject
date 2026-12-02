@@ -9,10 +9,10 @@ import { DemoController } from "@/components/DemoController";
 import { NotificationBell } from "@/components/NotificationBell";
 import { ShareControls } from "@/components/ShareControls";
 import { TreeCanvas } from "@/components/TreeCanvas";
-import { ApiError, api } from "@/lib/api";
+import { ApiError, api, useMockData } from "@/lib/api";
 import { getCurrentUser } from "@/lib/auth";
 import { clearSession, getSessionUser } from "@/lib/session";
-import type { NodeDetail, Project, ProjectTree, TreeNode, User } from "@/lib/types";
+import type { NextWorkRecommendation, NodeDetail, Project, ProjectTree, TreeNode, User } from "@/lib/types";
 
 function formatConfidence(confidence: number) {
   return `${Math.round(confidence * 100)}%`;
@@ -29,6 +29,8 @@ export default function ProjectTreePage() {
   const [detail, setDetail] = useState<NodeDetail | null>(null);
   const [loading, setLoading] = useState(true);
   const [detailLoading, setDetailLoading] = useState(false);
+  const [nextWork, setNextWork] = useState<NextWorkRecommendation | null>(null);
+  const [nextWorkLoading, setNextWorkLoading] = useState(false);
   const [confirming, setConfirming] = useState(false);
   const [error, setError] = useState("");
   const [pollError, setPollError] = useState("");
@@ -119,6 +121,13 @@ export default function ProjectTreePage() {
         setProject(projectDetails);
         setTree(projectTree);
         setError("");
+        if (!useMockData) {
+          setNextWorkLoading(true);
+          void api.getNextWork(projectId)
+            .then(setNextWork)
+            .catch(() => setNextWork(null))
+            .finally(() => setNextWorkLoading(false));
+        }
       })
       .catch((requestError: unknown) => {
         if (!active) return;
@@ -313,6 +322,29 @@ export default function ProjectTreePage() {
               </div>
               <span className="polling-label"><Clock3 aria-hidden="true" size={13} /> Live updates every 5 seconds</span>
             </div>
+
+            {!useMockData && (
+              <div className="ai-next-work-card">
+                <div>
+                  <p className="eyebrow">AI next step</p>
+                  {nextWorkLoading ? (
+                    <p>Asking Ollama what should happen next...</p>
+                  ) : nextWork ? (
+                    <>
+                      <h2>{nextWork.node_key ? `Work on ${nextWork.node_key}` : "No node currently recommended"}</h2>
+                      <p>{nextWork.reason}</p>
+                      {nextWork.suggested_steps.length > 0 && (
+                        <ul>
+                          {nextWork.suggested_steps.map((step) => <li key={step}>{step}</li>)}
+                        </ul>
+                      )}
+                    </>
+                  ) : (
+                    <p>Ollama could not produce a recommendation right now.</p>
+                  )}
+                </div>
+              </div>
+            )}
 
             <div className="tree-workspace">
               <TreeCanvas onSelectNode={selectNode} pollError={pollError} tree={tree} />

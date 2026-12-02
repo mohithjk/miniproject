@@ -155,6 +155,12 @@ export type ProjectTree = {
   last_event_id: number;
 };
 
+export type NextWorkRecommendation = {
+  node_key: string | null;
+  reason: string;
+  suggested_steps: string[];
+};
+
 export type NodeDetail = {
   node: TreeNode;
   title: string;
