@@ -2,11 +2,11 @@
 import re
 from typing import Any, Optional
 
+from ai import ai_interface
 from fastapi import HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app import ai_interface
 from app.config import settings
 from app.models import Commit, Event, Job, Node, NodeCommit, Project
 from app.services.notify import create_notification
@@ -70,13 +70,18 @@ def find_path_match(files: list[str], open_nodes: list[Node]) -> Optional[Node]:
 
 # --- Job Handlers ---
 async def process_plan_job(job: Job, db: AsyncSession) -> dict[str, Any]:
-    """Execute a 'plan' job: calls AI stub, saves draft plan event, and marks job done."""
+    """Execute a plan job, save the validated draft event, and mark the job done."""
     project_id = job.payload.get("project_id")
     readme = job.payload.get("readme", "")
     file_tree = job.payload.get("file_tree", [])
+    repository_context = job.payload.get("repository_context", {})
 
     try:
-        plan_data = ai_interface.generate_plan(readme=readme, file_tree=file_tree)
+        plan_data = await ai_interface.generate_plan(
+            readme=readme,
+            file_tree=file_tree,
+            repository_context=repository_context,
+        )
     except Exception as exc:
         error_msg = f"Plan generation failed: {str(exc)}"
         event = Event(
@@ -110,7 +115,7 @@ async def process_match_job(job: Job, db: AsyncSession) -> dict[str, Any]:
     1. Retrieve open candidate nodes (ready or in_progress).
     2. Try explicit tag matching (commit message or branch ref).
     3. Try path-based matching (commit files matching node path_hints).
-    4. Fall back to AI stub matching.
+    4. Fall back to AI matching.
     5. Write node_commits association.
     6. Transition a 'ready' node to 'in_progress' on its first match.
     """
@@ -164,7 +169,7 @@ async def process_match_job(job: Job, db: AsyncSession) -> dict[str, Any]:
                 method = "path"
                 confidence = 0.9
 
-        # 3. AI stub matching fallback
+        # 3. Model-backed AI matching fallback
         if not matched_node:
             open_payload = [
                 {"key": n.key, "title": n.title, "description": n.description, "role": n.role}
@@ -176,7 +181,7 @@ async def process_match_job(job: Job, db: AsyncSession) -> dict[str, Any]:
                 "files": c.files,
                 "author": c.author_login,
             }
-            ai_res = ai_interface.match_commit(commit_payload, open_payload)
+            ai_res = await ai_interface.match_commit(commit_payload, open_payload)
             ai_key = ai_res.get("node_key")
             if ai_key and ai_key in key_to_node:
                 matched_node = key_to_node[ai_key]
@@ -332,7 +337,7 @@ async def process_judge_job(job: Job, db: AsyncSession) -> dict[str, Any]:
             "done_criteria": node.done_criteria,
         }
 
-        judge_res = ai_interface.judge_completion(
+        judge_res = await ai_interface.judge_completion(
             node=node_dict,
             diff_summary=diff_summary,
             signals=signals,
@@ -518,7 +523,11 @@ async def get_or_generate_draft_plan(project_id: int, db: AsyncSession) -> dict[
 
     proj = await db.get(Project, project_id)
     try:
-        plan_data = ai_interface.generate_plan(readme=proj.readme_text or "" if proj else "", file_tree=[])
+        plan_data = await ai_interface.generate_plan(
+            readme=proj.readme_text or "" if proj else "",
+            file_tree=[],
+            repository_context={},
+        )
     except Exception as exc:
         error_msg = f"Plan generation failed: {str(exc)}"
         db.add(

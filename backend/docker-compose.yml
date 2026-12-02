@@ -21,13 +21,14 @@ services:
 
   api:
     build:
-      context: .
-      dockerfile: Dockerfile
+      context: ..
+      dockerfile: backend/Dockerfile
     container_name: coordinator_api
     restart: unless-stopped
     command: sh -c "alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload"
     volumes:
       - .:/app
+      - ../ai:/ai
     ports:
       - "8000:8000"
     environment:
@@ -36,27 +37,36 @@ services:
       - FERNET_KEY=gH8K6P89YxZ3L1T2W7V5bN0M4Q6R8T1U2I3O4P5A6B7=
       - GITHUB_CLIENT_ID=${GITHUB_CLIENT_ID:-}
       - GITHUB_CLIENT_SECRET=${GITHUB_CLIENT_SECRET:-}
-      - GITHUB_REDIRECT_URI=${GITHUB_REDIRECT_URI:-http://localhost:8000/auth/github/callback}
+      - GITHUB_REDIRECT_URI=${GITHUB_REDIRECT_URI:-http://localhost:3000/auth/callback}
+      - AI_API_BASE_URL=${AI_API_BASE_URL:-}
+      - AI_API_KEY=${AI_API_KEY:-}
+      - AI_MODEL=${AI_MODEL:-}
+      - AI_TIMEOUT_SECONDS=${AI_TIMEOUT_SECONDS:-30}
     depends_on:
       postgres:
         condition: service_healthy
 
   worker:
     build:
-      context: .
-      dockerfile: Dockerfile
+      context: ..
+      dockerfile: backend/Dockerfile
     container_name: coordinator_worker
     restart: unless-stopped
     command: python -m app.worker
     volumes:
       - .:/app
+      - ../ai:/ai
     environment:
       - DATABASE_URL=postgresql+asyncpg://postgres:postgrespassword@postgres:5432/ai_coordinator
       - SECRET_KEY=supersecretjwtkey_must_be_changed_in_prod_at_least_32_bytes
       - FERNET_KEY=gH8K6P89YxZ3L1T2W7V5bN0M4Q6R8T1U2I3O4P5A6B7=
       - GITHUB_CLIENT_ID=${GITHUB_CLIENT_ID:-}
       - GITHUB_CLIENT_SECRET=${GITHUB_CLIENT_SECRET:-}
-      - GITHUB_REDIRECT_URI=${GITHUB_REDIRECT_URI:-http://localhost:8000/auth/github/callback}
+      - GITHUB_REDIRECT_URI=${GITHUB_REDIRECT_URI:-http://localhost:3000/auth/callback}
+      - AI_API_BASE_URL=${AI_API_BASE_URL:-}
+      - AI_API_KEY=${AI_API_KEY:-}
+      - AI_MODEL=${AI_MODEL:-}
+      - AI_TIMEOUT_SECONDS=${AI_TIMEOUT_SECONDS:-30}
     depends_on:
       postgres:
         condition: service_healthy

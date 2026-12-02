@@ -28,7 +28,7 @@ class Settings(BaseSettings):
     # GitHub OAuth
     GITHUB_CLIENT_ID: str = ""
     GITHUB_CLIENT_SECRET: str = ""
-    GITHUB_REDIRECT_URI: str = "http://localhost:8000/auth/github/callback"
+    GITHUB_REDIRECT_URI: str = "http://localhost:3000/auth/callback"
 
     # Completion Scoring Thresholds (Core Rule 4)
     SCORE_PR_MERGED: float = 0.5

@@ -1,6 +1,7 @@
+import re
 from datetime import datetime
 from enum import Enum
-from typing import Any, Optional
+from typing import Any, Literal, Optional
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -205,6 +206,67 @@ class ShareLinkResponse(BaseModel):
     share_url: str
 
     model_config = ConfigDict(from_attributes=True)
+
+
+class ProjectInviteCreate(BaseModel):
+    type: Literal["username", "link", "mentor"]
+    github_username: Optional[str] = Field(default=None, min_length=1, max_length=39)
+    role: Optional[RoleEnum] = None
+    expires_in: Literal["24h", "7d", "30d"] = "7d"
+    max_uses: int = Field(default=5, ge=1, le=8)
+
+    @model_validator(mode="after")
+    def validate_invite(self):
+        if self.type == "username":
+            if not self.github_username:
+                raise ValueError("github_username is required for username invitations")
+            if self.github_username.startswith("@"):
+                self.github_username = self.github_username[1:]
+            if not re.fullmatch(
+                r"[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9])){0,38}",
+                self.github_username,
+            ):
+                raise ValueError("github_username is invalid")
+        elif self.github_username is not None:
+            raise ValueError("github_username is only valid for username invitations")
+        return self
+
+
+class ProjectInviteResponse(BaseModel):
+    id: int
+    project_id: int
+    type: Literal["username", "link", "mentor"]
+    github_username: Optional[str] = None
+    role: Optional[str] = None
+    token: str
+    status: Literal["pending", "accepted", "expired", "revoked"]
+    created_at: datetime
+    expires_at: datetime
+    max_uses: Optional[int] = None
+    uses_count: int = 0
+    invited_by_username: str
+    avatar_url: Optional[str] = None
+    last_sent_at: Optional[datetime] = None
+
+
+class InviteProjectResponse(BaseModel):
+    id: int
+    repo_owner: str
+    repo_name: str
+    plan_status: str
+    status: str
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+class InviteDetailsResponse(BaseModel):
+    invite: ProjectInviteResponse
+    project: InviteProjectResponse
+    invited_by: str
+
+
+class InviteAcceptRequest(BaseModel):
+    role: Optional[RoleEnum] = None
 
 
 class ViewerProjectInfo(BaseModel):

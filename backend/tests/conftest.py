@@ -1,4 +1,5 @@
 import pytest_asyncio
+from ai.testing import mock_ai_provider as mock_ai_provider
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
