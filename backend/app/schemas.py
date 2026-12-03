@@ -139,9 +139,90 @@ class ProjectResponse(BaseModel):
     webhook_secret: str
     plan_status: str
     status: str
+    summary_confirmed: bool = False
+    summary_status: str = "pending_confirmation"
+    confirmed_by: Optional[str] = None
+    confirmed_at: Optional[datetime] = None
     created_at: datetime
 
     model_config = ConfigDict(from_attributes=True)
+
+
+# README Summary Schemas
+class TechStackSchema(BaseModel):
+    languages: list[str] = Field(default_factory=list)
+    frameworks: list[str] = Field(default_factory=list)
+    tools: list[str] = Field(default_factory=list)
+    databases: list[str] = Field(default_factory=list)
+
+
+class RoleWorkItemsSchema(BaseModel):
+    frontend: list[str] = Field(default_factory=list)
+    backend: list[str] = Field(default_factory=list)
+    ai_ml: list[str] = Field(default_factory=list)
+    security: list[str] = Field(default_factory=list)
+    devops: list[str] = Field(default_factory=list)
+
+
+class UncertainItemSchema(BaseModel):
+    id: str
+    question: str
+    assumption: str
+    user_answer: Optional[str] = None
+
+
+class ReadmeSummaryResponse(BaseModel):
+    id: int
+    project_id: int
+    version: int
+    project_name: str
+    purpose: str
+    problem_solved: str
+    features: list[str] = Field(default_factory=list)
+    tech_stack: TechStackSchema
+    work_by_role: RoleWorkItemsSchema
+    uncertain_items: list[UncertainItemSchema] = Field(default_factory=list)
+    confidence: str
+    confidence_reason: str
+    readme_raw: Optional[str] = None
+    readme_last_updated: Optional[str] = None
+    is_truncated: bool = False
+    is_empty: bool = False
+    detected_language: Optional[str] = "English"
+    edited_by_user: bool = False
+    edited_sections: dict[str, bool] = Field(default_factory=dict)
+    created_at: datetime
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+class SummaryUpdateRequest(BaseModel):
+    project_name: Optional[str] = None
+    purpose: Optional[str] = None
+    problem_solved: Optional[str] = None
+    features: Optional[list[str]] = None
+    tech_stack: Optional[TechStackSchema] = None
+    work_by_role: Optional[RoleWorkItemsSchema] = None
+    uncertain_items: Optional[list[UncertainItemSchema]] = None
+    edited_sections: Optional[dict[str, bool]] = None
+
+
+class SummaryRegenerateRequest(BaseModel):
+    notes: str = Field(default="")
+
+
+class SummaryConfirmResponse(BaseModel):
+    project_id: int
+    summary_status: str
+    confirmed_by: str
+    confirmed_at: datetime
+
+
+class SummaryVersionResponse(BaseModel):
+    version: int
+    created_at: datetime
+    summary: ReadmeSummaryResponse
+    notes: Optional[str] = None
 
 
 # Plan Schemas

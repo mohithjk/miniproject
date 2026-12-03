@@ -1,4 +1,5 @@
 """Share link management and public read-only viewer endpoints."""
+from datetime import datetime, timezone
 import secrets
 from typing import Optional
 
@@ -8,7 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth import require_member
 from app.db import get_db
-from app.models import Edge, Event, Node, Project, ShareLink
+from app.models import Edge, Event, Invite, Node, Project, ShareLink
 from app.rate_limiter import RateLimiter
 from app.schemas import (
     EdgeSchema,
@@ -80,6 +81,16 @@ async def revoke_share_link(
                 detail=f"Share link with token '{token}' not found",
             )
         link.revoked = True
+        mentor_res = await db.execute(
+            select(Invite).where(
+                Invite.project_id == project.id,
+                Invite.token == token,
+                Invite.type == "mentor",
+                Invite.status == "pending",
+            )
+        )
+        for mentor_invite in mentor_res.scalars().all():
+            mentor_invite.status = "revoked"
     else:
         stmt = select(ShareLink).where(
             ShareLink.project_id == project.id,
@@ -88,6 +99,15 @@ async def revoke_share_link(
         links = (await db.execute(stmt)).scalars().all()
         for link in links:
             link.revoked = True
+        mentor_res = await db.execute(
+            select(Invite).where(
+                Invite.project_id == project.id,
+                Invite.type == "mentor",
+                Invite.status == "pending",
+            )
+        )
+        for mentor_invite in mentor_res.scalars().all():
+            mentor_invite.status = "revoked"
 
     db.add(
         Event(
@@ -120,6 +140,27 @@ async def view_shared_tree(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Viewer link is invalid or has been revoked",
         )
+
+    # Keep mentor invite expiry/revocation enforced on direct /view/{token} visits
+    mentor_stmt = select(Invite).where(
+        Invite.token == token,
+        Invite.type == "mentor",
+    )
+    mentor_invite = (await db.execute(mentor_stmt)).scalar_one_or_none()
+    if mentor_invite:
+        expires_at = mentor_invite.expires_at
+        if expires_at.tzinfo is None:
+            expires_at = expires_at.replace(tzinfo=timezone.utc)
+        is_expired = expires_at <= datetime.now(timezone.utc)
+        if mentor_invite.status != "pending" or is_expired:
+            if mentor_invite.status == "pending" and is_expired:
+                mentor_invite.status = "expired"
+            share_link.revoked = True
+            await db.commit()
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Viewer link is invalid or has been revoked",
+            )
 
     # 2. Fetch project
     project = await db.get(Project, share_link.project_id)

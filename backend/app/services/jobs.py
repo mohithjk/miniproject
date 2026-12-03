@@ -10,6 +10,7 @@ from app import ai_interface
 from app.config import settings
 from app.models import Commit, Event, Job, Node, NodeCommit, Project
 from app.services.notify import create_notification
+from app.services.summary import create_summary_version, get_latest_summary
 from app.services.unlock import (
     calculate_completion_score,
     decide_completion_action,
@@ -97,6 +98,11 @@ async def process_plan_job(job: Job, db: AsyncSession) -> dict[str, Any]:
         payload=plan_data,
     )
     db.add(event)
+
+    if project_id:
+        proj = await db.get(Project, project_id)
+        if proj and not await get_latest_summary(project_id, db):
+            await create_summary_version(project=proj, db=db, file_tree=file_tree)
 
     job.status = "done"
     job.payload = {**job.payload, "result": plan_data}

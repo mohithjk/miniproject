@@ -3,7 +3,7 @@ from datetime import datetime, timedelta, timezone
 from secrets import token_urlsafe
 
 from fastapi import APIRouter, Body, Depends, HTTPException, status
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth import get_current_user
@@ -146,12 +146,15 @@ async def create_invite(
         result = await db.execute(
             select(Invite).where(
                 Invite.project_id == project_id,
-                Invite.github_username == username,
+                func.lower(Invite.github_username) == username.lower(),
                 Invite.status == "pending",
             )
         )
-        if result.scalar_one_or_none():
-            raise HTTPException(status_code=409, detail="A pending invitation already exists")
+        for existing_invite in result.scalars().all():
+            if _effective_status(existing_invite) == "expired":
+                existing_invite.status = "expired"
+            else:
+                raise HTTPException(status_code=409, detail="A pending invitation already exists")
 
     now = datetime.now(timezone.utc)
     expiry = "30d" if invite_type == "mentor" else body.expires_in
@@ -210,6 +213,28 @@ async def get_invite(
         raise HTTPException(status_code=404, detail="Invitation not found")
 
     await ensure_invite_active(invite, db)
+
+    if invite.type == "mentor":
+        share_res = await db.execute(
+            select(ShareLink).where(
+                ShareLink.project_id == invite.project_id,
+                ShareLink.token == invite.token,
+            )
+        )
+        share_link = share_res.scalar_one_or_none()
+        if share_link and share_link.revoked:
+            invite.status = "revoked"
+            await db.commit()
+            raise HTTPException(status_code=410, detail="Invitation is no longer active")
+        if not share_link:
+            db.add(
+                ShareLink(
+                    project_id=invite.project_id,
+                    token=invite.token,
+                    revoked=False,
+                )
+            )
+            await db.commit()
 
     project = await db.get(Project, invite.project_id)
     if not project:

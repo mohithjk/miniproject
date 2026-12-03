@@ -11,6 +11,7 @@ from app.db import get_db
 from app.models import Event, Job, Member, Project, User
 from app.schemas import ProjectCreate, ProjectResponse
 from app.services import github
+from app.services.summary import create_summary_version
 
 router = APIRouter(prefix="/projects", tags=["projects"])
 
@@ -73,7 +74,10 @@ async def create_project(
     db.add(project)
     await db.flush()
 
-    # 6. Add creator as project member
+    # 6. Generate initial README summary (v1)
+    await create_summary_version(project=project, db=db, file_tree=file_tree)
+
+    # 7. Add creator as project member
     owner_role = body.owner_role.value if hasattr(body.owner_role, "value") else str(body.owner_role)
     creator_member = Member(
         project_id=project.id,

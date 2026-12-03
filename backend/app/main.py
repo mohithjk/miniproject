@@ -13,6 +13,7 @@ from app.routers.notifications import router as notifications_router
 from app.routers.plan import router as plan_router
 from app.routers.projects import router as projects_router
 from app.routers.share import router as share_router
+from app.routers.summary import router as summary_router
 from app.routers.tree import router as tree_router
 from app.routers.webhooks import router as webhooks_router
 
@@ -28,13 +29,14 @@ app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.cors_origins_list,
     allow_credentials=True,
-    allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS"],
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
     allow_headers=["*"],
 )
 
 # Register routers
 app.include_router(auth_router)
 app.include_router(projects_router)
+app.include_router(summary_router)
 app.include_router(members_router)
 app.include_router(invites_router)
 app.include_router(plan_router)

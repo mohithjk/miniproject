@@ -3,20 +3,39 @@ import type { User } from "@/lib/types";
 const TOKEN_KEY = "codecanopy.access_token";
 const USER_KEY = "codecanopy.user";
 
-export function saveSession(token: string, user: User) {
-  // The backend returns a bearer token in JSON, so keep it only for this browser tab.
-  sessionStorage.setItem(TOKEN_KEY, token);
-  sessionStorage.setItem(USER_KEY, JSON.stringify(user));
+function getSessionStorage(): Storage | null {
+  if (typeof window === "undefined") return null;
+  if (typeof window.sessionStorage !== "undefined") return window.sessionStorage;
+  if (typeof sessionStorage !== "undefined") return sessionStorage;
+  return null;
 }
 
-export function getAccessToken() {
-  return sessionStorage.getItem(TOKEN_KEY);
+function getLocalStorage(): Storage | null {
+  if (typeof window === "undefined") return null;
+  if (typeof window.localStorage !== "undefined") return window.localStorage;
+  if (typeof localStorage !== "undefined") return localStorage;
+  return null;
+}
+
+export function saveSession(token: string, user: User) {
+  // The backend returns a bearer token in JSON, so keep it only for this browser tab.
+  const storage = getSessionStorage();
+  if (!storage) return;
+  storage.setItem(TOKEN_KEY, token);
+  storage.setItem(USER_KEY, JSON.stringify(user));
+}
+
+export function getAccessToken(): string | null {
+  const storage = getSessionStorage();
+  if (!storage) return null;
+  return storage.getItem(TOKEN_KEY);
 }
 
 export function getSessionUser(): User | null {
   // In mock mode, fall back to the mock user saved in localStorage
-  if (typeof window !== "undefined" && process.env.NEXT_PUBLIC_USE_MOCK === "true") {
-    const savedMock = localStorage.getItem("codecanopy.mock-user");
+  if (process.env.NEXT_PUBLIC_USE_MOCK === "true") {
+    const local = getLocalStorage();
+    const savedMock = local?.getItem("codecanopy.mock-user");
     if (savedMock) {
       try {
         const u = JSON.parse(savedMock);
@@ -32,7 +51,10 @@ export function getSessionUser(): User | null {
     }
   }
 
-  const savedUser = sessionStorage.getItem(USER_KEY);
+  const storage = getSessionStorage();
+  if (!storage) return null;
+
+  const savedUser = storage.getItem(USER_KEY);
   if (!savedUser) return null;
 
   try {
@@ -44,9 +66,9 @@ export function getSessionUser(): User | null {
 }
 
 export function clearSession() {
-  sessionStorage.removeItem(TOKEN_KEY);
-  sessionStorage.removeItem(USER_KEY);
-  if (typeof window !== "undefined") {
-    localStorage.removeItem("codecanopy.mock-user");
-  }
+  const storage = getSessionStorage();
+  storage?.removeItem(TOKEN_KEY);
+  storage?.removeItem(USER_KEY);
+  const local = getLocalStorage();
+  local?.removeItem("codecanopy.mock-user");
 }

@@ -268,20 +268,25 @@ export default function SummaryConfirmationPage() {
   }
 
   // Re-read with user notes
-  async function handleRereadWithNotes() {
-    if (!userNotes.trim()) {
+  async function handleRereadWithNotes(notesOverride?: string) {
+    const notesToAnalyze = typeof notesOverride === "string" ? notesOverride : userNotes;
+    if (!notesToAnalyze.trim()) {
       notesRef.current?.focus();
       return;
     }
     setReReading(true);
     setError("");
     try {
-      const newSummary = await api.regenerateSummary(projectId, sanitizePlainText(userNotes));
+      const newSummary = await api.regenerateSummary(projectId, sanitizePlainText(notesToAnalyze));
       setSummary(newSummary);
       setSelectedVersion(newSummary.version);
       const vers = await api.getSummaryVersions(projectId);
       setVersions(vers);
-      setUserNotes("");
+      if (typeof notesOverride === "string") {
+        setPastedReadme("");
+      } else {
+        setUserNotes("");
+      }
     } catch (rereadErr: unknown) {
       setError(rereadErr instanceof Error ? rereadErr.message : "We couldn't re-read with your notes right now.");
     } finally {
@@ -559,11 +564,8 @@ export default function SummaryConfirmationPage() {
                 />
                 <button
                   className="primary-button"
-                  disabled={!pastedReadme.trim()}
-                  onClick={() => {
-                    setUserNotes(pastedReadme);
-                    void handleRereadWithNotes();
-                  }}
+                  disabled={!pastedReadme.trim() || reReading}
+                  onClick={() => void handleRereadWithNotes(pastedReadme)}
                   type="button"
                 >
                   Analyze pasted description
@@ -1003,7 +1005,7 @@ export default function SummaryConfirmationPage() {
                   <button
                     className="secondary-button"
                     disabled={!userNotes.trim() || reReading}
-                    onClick={handleRereadWithNotes}
+                    onClick={() => void handleRereadWithNotes()}
                     type="button"
                   >
                     <Sparkles aria-hidden="true" size={16} />
