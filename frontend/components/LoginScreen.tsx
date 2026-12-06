@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { Check, Eye, Github, GraduationCap } from "lucide-react";
-import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
+import { AnimatePresence, motion, useReducedMotion, type Variants } from "framer-motion";
 import { Brand } from "@/components/Brand";
 import { TreeIllustration } from "@/components/TreeIllustration";
 import {
@@ -92,7 +92,7 @@ export function LoginScreen() {
     }
   }
 
-  const slideVariants = {
+  const slideVariants: Variants = {
     enter: (direction: number) => ({
       x: shouldReduceMotion ? 0 : direction > 0 ? 25 : -25,
       opacity: 0,

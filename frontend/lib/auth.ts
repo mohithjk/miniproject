@@ -1,4 +1,5 @@
 import { api, useMockData } from "@/lib/api";
+import { isSafeInternalRedirect } from "@/lib/safety";
 import { clearSession, getSessionUser } from "@/lib/session";
 import { mockUser } from "@/lib/mocks";
 import type { User } from "@/lib/types";
@@ -33,6 +34,7 @@ export async function signInWithGitHub(
   customUsername?: string
 ) {
   saveChosenRole(role);
+  const safeRedirect = isSafeInternalRedirect(redirectTo) ? redirectTo.trim() : undefined;
 
   if (useMockData) {
     // Wait long enough for the login button's Connecting state to be visible.
@@ -46,14 +48,13 @@ export async function signInWithGitHub(
       role,
     };
     window.localStorage.setItem(MOCK_USER_KEY, JSON.stringify(fakeUser));
-    window.location.assign(redirectTo || "/dashboard");
+    window.location.assign(safeRedirect || "/dashboard");
     return;
   }
 
   // Real GitHub OAuth remains available when NEXT_PUBLIC_USE_MOCK is false.
-  // Pass chosen role and redirect as query parameters so backend can associate or record it.
-  const redirectQuery = redirectTo ? `&redirect=${encodeURIComponent(redirectTo)}` : "";
-  window.location.assign(`${api.githubLoginUrl(role)}${redirectQuery}`);
+  // Pass chosen role and validated redirect so backend preserves them in signed OAuth state.
+  window.location.assign(api.githubLoginUrl(role, safeRedirect));
 }
 
 export function getCurrentUser(): CurrentUser | null {

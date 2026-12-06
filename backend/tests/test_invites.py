@@ -88,9 +88,15 @@ async def test_accept_invite_flow_and_validation(
     assert accept_resp.status_code == 200
     accept_data = accept_resp.json()
     assert accept_data["project"]["id"] == project_id
+    assert "webhook_secret" not in accept_resp.text
     assert accept_data["member"]["role"] == "devops"
     assert accept_data["member"]["username"] == "teammate_dev"
     assert accept_data["is_mentor"] is False
+
+    # Teammate is now a member and sees project without webhook_secret
+    proj_get = await client.get(f"/projects/{project_id}", headers=teammate_headers)
+    assert proj_get.status_code == 200
+    assert "webhook_secret" not in proj_get.text
 
     # Link had max_uses=1 so it is now exhausted (410)
     exhausted_get = await client.get(f"/invites/{link_token}")

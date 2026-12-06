@@ -80,17 +80,17 @@ async def test_summary_edit_regenerate_versions_and_confirm_flow(
     create_user,
 ):
     _, _, owner_headers = await create_user(github_id=802, username="alice_sum")
-    _, _, member_headers = await create_user(github_id=803, username="bob_sum")
+    # Add bob as a member via owner so he can review/confirm too
+    bob, _, member_headers = await create_user(github_id=803, username="bob_sum")
     _, _, outsider_headers = await create_user(github_id=804, username="outsider_sum")
 
     created = await _create_project_with_readme(client, owner_headers, repo_name="sum-lifecycle")
     project_id = created["id"]
 
-    # Add bob as a member so he can review/confirm too
     join_resp = await client.post(
         f"/projects/{project_id}/members",
-        json={"role": "frontend"},
-        headers=member_headers,
+        json={"role": "frontend", "user_id": bob.id},
+        headers=owner_headers,
     )
     assert join_resp.status_code == 201
 

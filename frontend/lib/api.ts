@@ -1,3 +1,4 @@
+import { isSafeInternalRedirect } from "@/lib/safety";
 import { getAccessToken } from "@/lib/session";
 import {
   acceptMockInvite,
@@ -95,13 +96,18 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
 }
 
 export const api = {
-  githubLoginUrl(role?: string) {
-    const query = role ? `?role=${encodeURIComponent(role)}` : "";
-    return `${apiBaseUrl()}/auth/github/login${query}`;
+  githubLoginUrl(role?: string, redirect?: string) {
+    const params = new URLSearchParams();
+    if (role) params.set("role", role);
+    if (isSafeInternalRedirect(redirect)) params.set("redirect", redirect.trim());
+    const query = params.toString();
+    return `${apiBaseUrl()}/auth/github/login${query ? `?${query}` : ""}`;
   },
 
-  exchangeGithubCode(code: string) {
-    return request<AuthResponse>(`/auth/github/callback?code=${encodeURIComponent(code)}`);
+  exchangeGithubCode(code: string, state?: string | null) {
+    const params = new URLSearchParams({ code });
+    if (state) params.set("state", state);
+    return request<AuthResponse>(`/auth/github/callback?${params.toString()}`);
   },
 
   getProjects() {
@@ -337,6 +343,16 @@ export const api = {
     });
   },
 
+  updateNodeOwner(nodeId: number, ownerId: number | null) {
+    if (useMockData) {
+      return Promise.resolve({ status: "ok", node_id: nodeId, owner_id: ownerId });
+    }
+    return request<{ status: string; node_id: number; owner_id: number | null }>(`/nodes/${nodeId}/owner`, {
+      method: "PATCH",
+      body: JSON.stringify({ owner_id: ownerId }),
+    });
+  },
+
   getNotifications() {
     if (useMockData) return Promise.resolve(mockNotifications);
     return request<NotificationItem[]>("/notifications");
@@ -475,8 +491,11 @@ export const api = {
       await new Promise((resolve) => setTimeout(resolve, 250));
       return removeMockMember(projectId, userId);
     }
-    return request<{ success: boolean }>(`/projects/${projectId}/members/${userId}`, {
-      method: "DELETE",
-    });
+    return request<{ success: boolean; status?: string; user_id?: number; project_id?: number }>(
+      `/projects/${projectId}/members/${userId}`,
+      {
+        method: "DELETE",
+      },
+    );
   },
 };

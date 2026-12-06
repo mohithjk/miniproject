@@ -9,14 +9,14 @@ from app.auth import decrypt_token, get_current_user, require_member
 from app.config import settings
 from app.db import get_db
 from app.models import Event, Job, Member, Project, User
-from app.schemas import ProjectCreate, ProjectResponse
+from app.schemas import ProjectCreate, ProjectOwnerResponse, ProjectResponse
 from app.services import github
 from app.services.summary import create_summary_version
 
 router = APIRouter(prefix="/projects", tags=["projects"])
 
 
-@router.post("", response_model=ProjectResponse, status_code=status.HTTP_201_CREATED)
+@router.post("", response_model=ProjectOwnerResponse, status_code=status.HTTP_201_CREATED)
 async def create_project(
     body: ProjectCreate,
     current_user: User = Depends(get_current_user),
@@ -117,12 +117,12 @@ async def create_project(
     return project
 
 
-@router.get("", response_model=list[ProjectResponse])
+@router.get("", response_model=list[ProjectOwnerResponse | ProjectResponse])
 async def list_projects(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    """List all projects where current user is the owner or a member."""
+    """List all projects where current user is the owner or a member (webhook_secret only for owners)."""
     stmt = (
         select(Project)
         .outerjoin(Member, Project.id == Member.project_id)
@@ -134,13 +134,21 @@ async def list_projects(
     )
     result = await db.execute(stmt)
     projects = result.scalars().all()
-    return projects
+    return [
+        ProjectOwnerResponse.model_validate(project)
+        if project.owner_id == current_user.id
+        else ProjectResponse.model_validate(project)
+        for project in projects
+    ]
 
 
-@router.get("/{id}", response_model=ProjectResponse)
+@router.get("/{id}", response_model=ProjectOwnerResponse | ProjectResponse)
 async def get_project(
     id: int,
     project: Project = Depends(require_member),
+    current_user: User = Depends(get_current_user),
 ):
-    """Retrieve details for a project. Enforces membership verification."""
-    return project
+    """Retrieve details for a project; restrict webhook_secret to the project owner."""
+    if project.owner_id == current_user.id:
+        return ProjectOwnerResponse.model_validate(project)
+    return ProjectResponse.model_validate(project)

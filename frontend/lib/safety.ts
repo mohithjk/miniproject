@@ -53,3 +53,19 @@ export function sanitizePlainText(text: string): string {
     .replace(/javascript:/gi, "")
     .trim();
 }
+
+/**
+ * Validates that a post-login redirect target is a safe relative application path.
+ */
+export function isSafeInternalRedirect(value: unknown): value is string {
+  if (typeof value !== "string") return false;
+  const trimmed = value.trim();
+  if (!trimmed || !trimmed.startsWith("/") || trimmed.startsWith("//")) return false;
+  if (/[\\\r\n\t\0]/.test(trimmed)) return false;
+  try {
+    const parsed = new URL(trimmed, "http://localhost");
+    return parsed.origin === "http://localhost";
+  } catch {
+    return false;
+  }
+}

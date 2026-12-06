@@ -31,6 +31,8 @@ class TokenResponse(BaseModel):
     access_token: str
     token_type: str = "bearer"
     user: UserResponse
+    redirect_to: Optional[str] = None
+    role: Optional[str] = None
 
 
 # Member Schemas
@@ -136,7 +138,6 @@ class ProjectResponse(BaseModel):
     repo_owner: str
     repo_name: str
     readme_text: Optional[str] = None
-    webhook_secret: str
     plan_status: str
     status: str
     summary_confirmed: bool = False
@@ -146,6 +147,10 @@ class ProjectResponse(BaseModel):
     created_at: datetime
 
     model_config = ConfigDict(from_attributes=True)
+
+
+class ProjectOwnerResponse(ProjectResponse):
+    webhook_secret: str
 
 
 # README Summary Schemas
