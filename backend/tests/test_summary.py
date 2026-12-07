@@ -231,3 +231,182 @@ async def test_empty_and_large_readme_and_patch_cors(
     )
     assert cors_resp.status_code == 200
     assert "PATCH" in cors_resp.headers.get("access-control-allow-methods", "")
+
+
+STUDENT_TASK_README_MD = """# Student Task Management System
+
+## Overview
+A web-based application designed to help students organize academic activities, manage assignments, track deadlines and monitor daily progress.
+
+## Problem
+Students struggle to manage multiple assignments, academic deadlines and personal activities. The system provides a centralized platform to create, update, prioritize and track tasks.
+
+## Key Features
+- User registration and login
+- Create, edit and delete tasks
+- Set task priorities and deadlines
+- Categorize tasks based on subjects
+- Track pending and completed tasks
+- View task progress through a dashboard
+- Receive reminders for upcoming deadlines
+
+## Technology Stack
+- Frontend: HTML, CSS, JavaScript
+- Backend: Node.js and Express.js
+- Database: MySQL
+- Development tools: Visual Studio Code, Git and GitHub
+
+## Team Roles
+- Frontend Developer
+- Backend Developer
+- Database Developer
+- Security Developer
+- Testing and DevOps
+"""
+
+STUDENT_TASK_README_LABELED = """Project: Student Task Management System
+
+Overview:
+A web-based application designed to help students organize academic activities, manage assignments, track deadlines and monitor daily progress.
+
+Problem:
+Students struggle to manage multiple assignments, academic deadlines and personal activities. The system provides a centralized platform to create, update, prioritize and track tasks.
+
+Key Features:
+- User registration and login
+- Create, edit and delete tasks
+- Set task priorities and deadlines
+- Categorize tasks based on subjects
+- Track pending and completed tasks
+- View task progress through a dashboard
+- Receive reminders for upcoming deadlines
+
+Technology Stack:
+- Frontend: HTML, CSS, JavaScript
+- Backend: Node.js and Express.js
+- Database: MySQL
+- Development tools: Visual Studio Code, Git and GitHub
+
+Team Roles:
+- Frontend Developer
+- Backend Developer
+- Database Developer
+- Security Developer
+- Testing and DevOps
+"""
+
+
+@pytest.mark.asyncio
+async def test_student_task_readme_parsing_and_reread_notes_isolation(
+    client: AsyncClient,
+    create_user,
+):
+    from app.services.summary import analyze_readme
+
+    _, _, headers = await create_user(github_id=806, username="readme_owner")
+
+    # 1. Verify direct analysis of both Markdown and labeled-heading formats
+    for raw_doc in (STUDENT_TASK_README_MD, STUDENT_TASK_README_LABELED):
+        parsed = analyze_readme(
+            repo_owner="sample-org",
+            repo_name="student-tasks",
+            readme_text=raw_doc,
+        )
+        assert parsed["project_name"] == "Student Task Management System"
+        assert "organize academic activities" in parsed["purpose"].lower()
+        assert "students struggle to manage multiple assignments" in parsed["problem_solved"].lower()
+        assert parsed["features"] == [
+            "User registration and login",
+            "Create, edit and delete tasks",
+            "Set task priorities and deadlines",
+            "Categorize tasks based on subjects",
+            "Track pending and completed tasks",
+            "View task progress through a dashboard",
+            "Receive reminders for upcoming deadlines",
+        ]
+        assert {"HTML", "CSS", "JavaScript"}.issubset(set(parsed["tech_stack"]["languages"]))
+        assert {"Node.js", "Express.js"}.issubset(set(parsed["tech_stack"]["frameworks"]))
+        assert "MySQL" in parsed["tech_stack"]["databases"]
+        assert {"Visual Studio Code", "Git", "GitHub"}.issubset(set(parsed["tech_stack"]["tools"]))
+        assert parsed["work_by_role"]["frontend"]
+        assert parsed["work_by_role"]["backend"]
+        assert parsed["work_by_role"]["security"]
+        assert parsed["work_by_role"]["devops"]
+        assert parsed["work_by_role"]["ai_ml"] == []
+        assert parsed["is_empty"] is False
+
+    # 2. Simulate repo connected initially with empty README, then updated on GitHub before clicking Re-read
+    created = await _create_project_with_readme(client, headers, readme=None, repo_name="student-tasks-repo")
+    project_id = created["id"]
+
+    v1 = (await client.get(f"/projects/{project_id}/summary", headers=headers)).json()
+    assert v1["is_empty"] is True
+    assert v1["version"] == 1
+
+    # Instruction-only note while README is still empty must NOT become project content
+    still_empty = analyze_readme(
+        repo_owner="sample-org",
+        repo_name="student-tasks-repo",
+        readme_text="",
+        notes="Please reread the updated README carefully",
+    )
+    assert still_empty["is_empty"] is True
+    assert "please reread" not in still_empty["problem_solved"].lower()
+    assert still_empty["features"] == []
+    assert still_empty["work_by_role"]["backend"] == []
+
+    # Re-read refreshes README from GitHub and does not copy instruction note into summary sections
+    instruction_note = "Please reread the updated README carefully"
+    with patch("app.services.github.fetch_readme", new_callable=AsyncMock, return_value=STUDENT_TASK_README_MD), \
+         patch("app.services.github.fetch_file_tree", new_callable=AsyncMock, return_value=["server.js", "public/app.js"]):
+        reread_resp = await client.post(
+            f"/projects/{project_id}/summary/regenerate",
+            json={"notes": instruction_note},
+            headers=headers,
+        )
+    assert reread_resp.status_code == 200
+    v2 = reread_resp.json()
+
+    assert v2["version"] == 2
+    assert v2["is_empty"] is False
+    assert v2["project_name"] == "Student Task Management System"
+    assert "organize academic activities" in v2["purpose"].lower()
+    assert "students struggle to manage multiple assignments" in v2["problem_solved"].lower()
+    assert len(v2["features"]) == 7
+    assert "MySQL" in v2["tech_stack"]["databases"]
+    assert v2["work_by_role"]["ai_ml"] == []
+
+    # Note must not contaminate any summary content section
+    combined_fields = " ".join(
+        [
+            v2["purpose"],
+            v2["problem_solved"],
+            *v2["features"],
+            *v2["work_by_role"]["frontend"],
+            *v2["work_by_role"]["backend"],
+            *v2["work_by_role"]["ai_ml"],
+            *v2["work_by_role"]["security"],
+            *v2["work_by_role"]["devops"],
+        ]
+    ).lower()
+    assert "please reread" not in combined_fields
+
+    # Version history preserves both v1 and v2 along with the recorded note
+    versions = (await client.get(f"/projects/{project_id}/summary/versions", headers=headers)).json()
+    assert [v["version"] for v in versions] == [2, 1]
+    assert versions[0]["notes"] == instruction_note
+
+    # Missing sections on minimal README show clear missing message instead of generic filler or fake AI tasks
+    minimal = analyze_readme(
+        repo_owner="sample-org",
+        repo_name="tiny-script",
+        readme_text="# Tiny Script\n\nA small utility script written in Python.",
+        notes="Focus on CLI flags only.",
+    )
+    assert "not specified in the readme" in minimal["problem_solved"].lower()
+    assert "focus on cli flags" not in minimal["problem_solved"].lower()
+    assert minimal["features"] == []
+    assert minimal["work_by_role"]["ai_ml"] == []
+    assert minimal["work_by_role"]["frontend"] == []
+    assert all("focus on cli flags" not in item.lower() for items in minimal["work_by_role"].values() for item in items)
+

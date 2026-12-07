@@ -22,9 +22,10 @@ import {
 } from "lucide-react";
 import { Brand } from "@/components/Brand";
 import { ConnectStepper } from "@/components/ConnectStepper";
-import { api } from "@/lib/api";
+import { ApiError, api } from "@/lib/api";
 import { getCurrentUser, type CurrentUser } from "@/lib/auth";
 import { maskSecrets, sanitizePlainText } from "@/lib/safety";
+import { clearSession } from "@/lib/session";
 import type {
   Project,
   ReadmeSummary,
@@ -131,21 +132,29 @@ export default function SummaryConfirmationPage() {
       });
       setAnswers(ansMap);
     } catch (err: unknown) {
+      if (err instanceof ApiError && err.status === 401) {
+        clearSession();
+        router.replace(`/login?redirect=${encodeURIComponent(`/projects/${projectId}/summary`)}`);
+        return;
+      }
       setError(err instanceof Error ? err.message : "We couldn't read your README right now.");
     } finally {
       setLoading(false);
     }
-  }, [projectId]);
+  }, [projectId, router]);
 
   useEffect(() => {
     const sessionUser = getCurrentUser();
     if (!sessionUser) {
-      router.replace("/login");
+      const loginPath = Number.isInteger(projectId) && projectId > 0
+        ? `/login?redirect=${encodeURIComponent(`/projects/${projectId}/summary`)}`
+        : "/login";
+      router.replace(loginPath);
       return;
     }
     setUser(sessionUser);
     void loadData();
-  }, [loadData, router]);
+  }, [loadData, projectId, router]);
 
   // Observer for scrolling to the bottom
   useEffect(() => {
@@ -232,6 +241,7 @@ export default function SummaryConfirmationPage() {
         frameworks: (editValues.frameworksText || "").split(",").map((s) => s.trim()).filter(Boolean),
         languages: (editValues.languagesText || "").split(",").map((s) => s.trim()).filter(Boolean),
         tools: (editValues.toolsText || "").split(",").map((s) => s.trim()).filter(Boolean),
+        databases: summary.tech_stack.databases ?? [],
       };
     } else if (section === "roles") {
       edits.work_by_role = {
@@ -267,10 +277,10 @@ export default function SummaryConfirmationPage() {
     }
   }
 
-  // Re-read with user notes
+  // Re-read with user notes (or refresh from GitHub README when notes are empty)
   async function handleRereadWithNotes(notesOverride?: string) {
     const notesToAnalyze = typeof notesOverride === "string" ? notesOverride : userNotes;
-    if (!notesToAnalyze.trim()) {
+    if (typeof notesOverride === "string" && !notesToAnalyze.trim()) {
       notesRef.current?.focus();
       return;
     }
@@ -723,6 +733,8 @@ export default function SummaryConfirmationPage() {
                       value={editValues.featuresText ?? ""}
                     />
                   </div>
+                ) : summary.features.length === 0 ? (
+                  <p className="summary-body-text">No features were explicitly listed in the README.</p>
                 ) : (
                   <ul className="plain-bullet-list">
                     {summary.features.map((feat, idx) => (
@@ -796,6 +808,12 @@ export default function SummaryConfirmationPage() {
                   </div>
                 ) : (
                   <div className="tech-chip-groups">
+                    {summary.tech_stack.frameworks.length === 0 &&
+                      summary.tech_stack.languages.length === 0 &&
+                      summary.tech_stack.tools.length === 0 &&
+                      (summary.tech_stack.databases?.length ?? 0) === 0 && (
+                        <p className="summary-body-text">No technologies were explicitly listed in the README.</p>
+                      )}
                     {summary.tech_stack.frameworks.length > 0 && (
                       <div className="chip-row">
                         <span className="chip-category">Frameworks</span>
@@ -813,6 +831,18 @@ export default function SummaryConfirmationPage() {
                         <span className="chip-category">Languages</span>
                         <div className="chips-wrap">
                           {summary.tech_stack.languages.map((t, idx) => (
+                            <span className="tech-chip" key={idx}>
+                              {maskSecrets(t)}
+                            </span>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                    {(summary.tech_stack.databases?.length ?? 0) > 0 && (
+                      <div className="chip-row">
+                        <span className="chip-category">Databases</span>
+                        <div className="chips-wrap">
+                          {summary.tech_stack.databases?.map((t, idx) => (
                             <span className="tech-chip" key={idx}>
                               {maskSecrets(t)}
                             </span>
@@ -914,6 +944,15 @@ export default function SummaryConfirmationPage() {
                   </div>
                 ) : (
                   <div className="role-work-groups">
+                    {summary.work_by_role.frontend.length === 0 &&
+                      summary.work_by_role.backend.length === 0 &&
+                      summary.work_by_role.ai_ml.length === 0 &&
+                      summary.work_by_role.security.length === 0 &&
+                      summary.work_by_role.devops.length === 0 && (
+                        <p className="summary-body-text">
+                          No team roles or responsibilities were explicitly specified in the README.
+                        </p>
+                      )}
                     {(
                       [
                         { role: "frontend" as Role, label: "Frontend", items: summary.work_by_role.frontend },
@@ -922,21 +961,23 @@ export default function SummaryConfirmationPage() {
                         { role: "security" as Role, label: "Security", items: summary.work_by_role.security },
                         { role: "devops" as Role, label: "DevOps", items: summary.work_by_role.devops },
                       ] as const
-                    ).map((grp) => (
-                      <div className="role-work-block" key={grp.role}>
-                        <div className="role-work-header">
-                          <span className={`role-tag role-tag-${grp.role}`}>{grp.label}</span>
+                    )
+                      .filter((grp) => grp.items.length > 0)
+                      .map((grp) => (
+                        <div className="role-work-block" key={grp.role}>
+                          <div className="role-work-header">
+                            <span className={`role-tag role-tag-${grp.role}`}>{grp.label}</span>
+                          </div>
+                          <ul className="plain-bullet-list">
+                            {grp.items.map((item, idx) => (
+                              <li key={idx}>
+                                <span className="bullet-dot" />
+                                <span>{maskSecrets(item)}</span>
+                              </li>
+                            ))}
+                          </ul>
                         </div>
-                        <ul className="plain-bullet-list">
-                          {grp.items.map((item, idx) => (
-                            <li key={idx}>
-                              <span className="bullet-dot" />
-                              <span>{maskSecrets(item)}</span>
-                            </li>
-                          ))}
-                        </ul>
-                      </div>
-                    ))}
+                      ))}
                   </div>
                 )}
               </section>
@@ -1004,7 +1045,7 @@ export default function SummaryConfirmationPage() {
                 <div className="notes-actions">
                   <button
                     className="secondary-button"
-                    disabled={!userNotes.trim() || reReading}
+                    disabled={reReading}
                     onClick={() => void handleRereadWithNotes()}
                     type="button"
                   >

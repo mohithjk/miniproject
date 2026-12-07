@@ -1,11 +1,12 @@
 """Project README summary inspection, editing, regeneration, confirmation, and version history."""
 from datetime import datetime, timezone
 
+import httpx
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.auth import get_current_user, require_member
+from app.auth import decrypt_token, get_current_user, require_member
 from app.db import get_db
 from app.models import Event, Project, ProjectSummary, User
 from app.schemas import (
@@ -15,10 +16,42 @@ from app.schemas import (
     SummaryUpdateRequest,
     SummaryVersionResponse,
 )
-from app.services.jobs import get_or_generate_draft_plan
+from app.services import github
+from app.services.jobs import regenerate_draft_plan_for_project
 from app.services.summary import create_summary_version, ensure_initial_summary, get_latest_summary
 
 router = APIRouter(prefix="/projects/{id}/summary", tags=["summary"])
+
+
+async def _refresh_project_from_github(
+    project: Project,
+    current_user: User,
+    db: AsyncSession,
+) -> list[str]:
+    """Fetch the latest README and file tree from GitHub when an encrypted token is available."""
+    token_enc = current_user.gh_token_enc
+    if not token_enc and project.owner_id != current_user.id:
+        owner = (
+            await db.execute(select(User).where(User.id == project.owner_id))
+        ).scalar_one_or_none()
+        token_enc = owner.gh_token_enc if owner else None
+
+    if not token_enc:
+        return []
+
+    try:
+        gh_token = decrypt_token(token_enc)
+        fresh_readme = await github.fetch_readme(gh_token, project.repo_owner, project.repo_name)
+    except (HTTPException, httpx.HTTPError):
+        return []
+
+    if fresh_readme is not None:
+        project.readme_text = fresh_readme
+
+    try:
+        return await github.fetch_file_tree(gh_token, project.repo_owner, project.repo_name)
+    except (HTTPException, httpx.HTTPError):
+        return []
 
 
 @router.get("", response_model=ReadmeSummaryResponse)
@@ -39,15 +72,18 @@ async def regenerate_summary(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    """Re-analyze the project's README with user notes and record a new summary version."""
+    """Re-fetch the project's GitHub README, apply optional team notes, and record a new summary version."""
+    file_tree = await _refresh_project_from_github(project, current_user, db)
+
     latest = await get_latest_summary(project.id, db)
     if not latest:
-        latest = await create_summary_version(project=project, db=db)
+        latest = await create_summary_version(project=project, db=db, file_tree=file_tree)
         await db.flush()
 
     new_summary = await create_summary_version(
         project=project,
         db=db,
+        file_tree=file_tree,
         notes=body.notes,
         previous_summary=latest,
     )
@@ -171,7 +207,7 @@ async def confirm_summary(
     await db.commit()
 
     if project.plan_status == "draft":
-        await get_or_generate_draft_plan(project.id, db)
+        await regenerate_draft_plan_for_project(project, db, summary=summary)
 
     return SummaryConfirmResponse(
         project_id=project.id,

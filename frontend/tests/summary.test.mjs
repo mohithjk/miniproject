@@ -156,3 +156,25 @@ test("empty-README pasted description passes directly to regenerateSummary and c
   assert.equal(updated.is_empty, false);
   assert.equal(updated.version, 2);
 });
+
+test("approved plan links to summary page without triggering regeneration", () => {
+  const planSource = fs.readFileSync(
+    path.join(frontendRoot, "app", "projects", "[id]", "plan", "page.tsx"),
+    "utf8"
+  );
+  const summarySource = fs.readFileSync(
+    path.join(frontendRoot, "app", "projects", "[id]", "summary", "page.tsx"),
+    "utf8"
+  );
+
+  assert.match(planSource, /href=\{`\/projects\/\$\{projectId\}\/summary`\}/);
+  assert.match(planSource, /View Project Summary/);
+  assert.match(summarySource, /api\.getReadmeSummary\(projectId\)/);
+  assert.match(summarySource, /redirect=\$\{encodeURIComponent\(`\/projects\/\$\{projectId\}\/summary`\)\}/);
+  // Summary page renders Databases chip row and clear missing-section messages, and allows empty-notes GitHub re-read
+  assert.match(summarySource, /summary\.tech_stack\.databases/);
+  assert.match(summarySource, /No features were explicitly listed in the README\./);
+  assert.match(summarySource, /No technologies were explicitly listed in the README\./);
+  assert.match(summarySource, /No team roles or responsibilities were explicitly specified in the README\./);
+  assert.match(summarySource, /disabled=\{reReading\}/);
+});

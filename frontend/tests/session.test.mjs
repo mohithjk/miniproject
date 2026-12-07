@@ -43,7 +43,11 @@ registerHooks({
   },
 });
 
+const prevMockAtLoad = process.env.NEXT_PUBLIC_USE_MOCK;
+process.env.NEXT_PUBLIC_USE_MOCK = "false";
 const { saveSession, getAccessToken, getSessionUser, clearSession } = await import("../lib/session.ts");
+const { getCurrentUser } = await import("../lib/auth.ts");
+process.env.NEXT_PUBLIC_USE_MOCK = prevMockAtLoad;
 
 function createMemoryStorage() {
   const store = new Map();
@@ -104,13 +108,37 @@ test("session helpers persist, read, validate, and clear browser storage", () =>
     assert.equal(getSessionUser(), null);
     assert.equal(getAccessToken(), null);
 
-    // clearSession removes mock user from localStorage as well
+    // clearSession removes mock user and tokens from both storages
     local.setItem("codecanopy.mock-user", JSON.stringify({ githubUsername: "demo-student" }));
     saveSession("jwt-def", user);
     clearSession();
     assert.equal(getAccessToken(), null);
     assert.equal(getSessionUser(), null);
+    assert.equal(local.getItem("codecanopy.access_token"), null);
+    assert.equal(local.getItem("codecanopy.user"), null);
     assert.equal(local.getItem("codecanopy.mock-user"), null);
+
+    // Direct navigation / new tab with empty sessionStorage keeps authenticated user from localStorage
+    saveSession("jwt-cross-tab", user);
+    const freshTabSession = createMemoryStorage();
+    globalThis.window = { sessionStorage: freshTabSession, localStorage: local };
+    globalThis.sessionStorage = freshTabSession;
+    assert.equal(getAccessToken(), "jwt-cross-tab");
+    assert.deepEqual(getSessionUser(), user);
+    assert.deepEqual(getCurrentUser(), {
+      name: "alice",
+      avatar: "https://example.com/a.png",
+      githubUsername: "alice",
+      role: "student",
+    });
+
+    // Without a bearer token, a leftover user record must not authenticate the session
+    session.clear();
+    freshTabSession.clear();
+    local.clear();
+    local.setItem("codecanopy.user", JSON.stringify(user));
+    assert.equal(getSessionUser(), null);
+    assert.equal(getCurrentUser(), null);
   } finally {
     process.env.NEXT_PUBLIC_USE_MOCK = prevMock;
     clearBrowserGlobals();

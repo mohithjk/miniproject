@@ -18,17 +18,25 @@ function getLocalStorage(): Storage | null {
 }
 
 export function saveSession(token: string, user: User) {
-  // The backend returns a bearer token in JSON, so keep it only for this browser tab.
-  const storage = getSessionStorage();
-  if (!storage) return;
-  storage.setItem(TOKEN_KEY, token);
-  storage.setItem(USER_KEY, JSON.stringify(user));
+  // Persist the bearer token and user across tabs so direct route navigation keeps the active session.
+  const serializedUser = JSON.stringify(user);
+  const session = getSessionStorage();
+  session?.setItem(TOKEN_KEY, token);
+  session?.setItem(USER_KEY, serializedUser);
+
+  const local = getLocalStorage();
+  local?.setItem(TOKEN_KEY, token);
+  local?.setItem(USER_KEY, serializedUser);
 }
 
 export function getAccessToken(): string | null {
-  const storage = getSessionStorage();
-  if (!storage) return null;
-  return storage.getItem(TOKEN_KEY);
+  const session = getSessionStorage();
+  const sessionToken = session?.getItem(TOKEN_KEY);
+  if (sessionToken) return sessionToken;
+
+  const local = getLocalStorage();
+  const localToken = local?.getItem(TOKEN_KEY);
+  return localToken || null;
 }
 
 export function getSessionUser(): User | null {
@@ -51,14 +59,20 @@ export function getSessionUser(): User | null {
     }
   }
 
-  const storage = getSessionStorage();
-  if (!storage) return null;
+  if (!getAccessToken()) return null;
 
-  const savedUser = storage.getItem(USER_KEY);
+  const session = getSessionStorage();
+  const local = getLocalStorage();
+  const savedUser = session?.getItem(USER_KEY) ?? local?.getItem(USER_KEY) ?? null;
   if (!savedUser) return null;
 
   try {
-    return JSON.parse(savedUser) as User;
+    const parsed = JSON.parse(savedUser) as Partial<User>;
+    if (!parsed || typeof parsed.id !== "number" || typeof parsed.username !== "string") {
+      clearSession();
+      return null;
+    }
+    return parsed as User;
   } catch {
     clearSession();
     return null;
@@ -66,9 +80,11 @@ export function getSessionUser(): User | null {
 }
 
 export function clearSession() {
-  const storage = getSessionStorage();
-  storage?.removeItem(TOKEN_KEY);
-  storage?.removeItem(USER_KEY);
+  const session = getSessionStorage();
+  session?.removeItem(TOKEN_KEY);
+  session?.removeItem(USER_KEY);
   const local = getLocalStorage();
+  local?.removeItem(TOKEN_KEY);
+  local?.removeItem(USER_KEY);
   local?.removeItem("codecanopy.mock-user");
 }
