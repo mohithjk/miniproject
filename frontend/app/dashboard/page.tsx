@@ -42,6 +42,10 @@ export default function DashboardPage() {
       router.replace("/login");
       return;
     }
+    if (sessionUser.role === "mentor") {
+      router.replace("/mentor");
+      return;
+    }
     setUser(sessionUser);
     void loadProjects();
   }, [loadProjects, router]);

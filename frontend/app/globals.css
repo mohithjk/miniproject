@@ -5796,6 +5796,282 @@ textarea.form-control {
   }
 }
 
+.google-button {
+  align-items: center;
+  background: var(--pool-lighter);
+  border: 1.5px solid var(--dark-cocoa);
+  border-radius: 14px;
+  color: var(--dark-cocoa);
+  cursor: pointer;
+  display: inline-flex;
+  font: inherit;
+  font-size: 14px;
+  font-weight: 650;
+  gap: 12px;
+  justify-content: center;
+  min-height: 54px;
+  padding: 0 24px;
+  transition: background 200ms ease, box-shadow 200ms ease, transform 200ms ease;
+  width: 100%;
+}
+
+.google-button:hover:not(:disabled) {
+  background: var(--pool-light);
+  box-shadow: 0 0 0 2px var(--solar-yellow), 0 8px 18px rgba(61, 35, 30, 0.14);
+  transform: translateY(-1px);
+}
+
+.google-button:disabled {
+  cursor: wait;
+  opacity: 0.8;
+}
+
+.secondary-oauth-link {
+  align-items: center;
+  background: transparent;
+  border: 0;
+  color: var(--muted);
+  cursor: pointer;
+  display: inline-flex;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  gap: 8px;
+  justify-content: center;
+  margin-top: 16px;
+  padding: 8px;
+  width: 100%;
+}
+
+.secondary-oauth-link:hover:not(:disabled) {
+  color: var(--dark-cocoa);
+  text-decoration: underline;
+}
+
+.mentor-watch-form {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 24px 0 16px;
+}
+
+.mentor-watch-form input {
+  background: var(--pool-lighter);
+  border: 1.5px solid var(--pool-dark);
+  border-radius: 12px;
+  color: var(--dark-cocoa);
+  flex: 1 1 320px;
+  font: inherit;
+  font-size: 14px;
+  min-height: 48px;
+  padding: 8px 16px;
+}
+
+.mentor-watch-form input:focus {
+  border-color: var(--dark-cocoa);
+  outline: none;
+}
+
+.mentor-project-grid {
+  display: grid;
+  gap: 24px;
+  grid-template-columns: repeat(auto-fill, minmax(340px, 1fr));
+  margin-top: 16px;
+}
+
+.mentor-project-card {
+  background: var(--pool-lighter);
+  border: 1.5px solid var(--pool-dark);
+  border-radius: 18px;
+  box-shadow: 0 8px 24px rgba(61, 35, 30, 0.05);
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 24px;
+}
+
+.mentor-card-header {
+  align-items: flex-start;
+  display: flex;
+  gap: 16px;
+  justify-content: space-between;
+}
+
+.mentor-card-header h2 {
+  color: var(--dark-cocoa);
+  font-family: var(--font-fraunces), Georgia, serif;
+  font-size: 22px;
+  font-weight: 500;
+  margin: 4px 0 0;
+}
+
+.mentor-card-badges {
+  align-items: center;
+  display: flex;
+  gap: 8px;
+}
+
+.mentor-progress-row {
+  display: grid;
+  gap: 8px;
+}
+
+.mentor-progress-label {
+  align-items: baseline;
+  display: flex;
+  gap: 8px;
+}
+
+.mentor-progress-label strong {
+  color: var(--dark-cocoa);
+  font-family: var(--font-fraunces), Georgia, serif;
+  font-size: 20px;
+}
+
+.mentor-progress-label span {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.mentor-card-section {
+  display: grid;
+  gap: 8px;
+}
+
+.mentor-section-title {
+  align-items: center;
+  color: var(--muted);
+  display: inline-flex;
+  font-size: 12px;
+  font-weight: 700;
+  gap: 8px;
+  margin: 0;
+  text-transform: uppercase;
+}
+
+.mentor-roster-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.mentor-roster-chips li {
+  align-items: center;
+  background: var(--pool-light);
+  border: 1px solid var(--pool-dark);
+  border-radius: 999px;
+  color: var(--dark-cocoa);
+  display: inline-flex;
+  font-size: 12px;
+  font-weight: 600;
+  gap: 8px;
+  padding: 4px 12px;
+}
+
+.mentor-roster-chips small {
+  color: var(--muted);
+  font-size: 11px;
+  text-transform: capitalize;
+}
+
+.mentor-task-list {
+  display: grid;
+  gap: 8px;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.mentor-task-list li {
+  align-items: flex-start;
+  background: var(--pool-light);
+  border: 1px solid var(--pool-dark);
+  border-radius: 10px;
+  display: flex;
+  gap: 8px;
+  padding: 8px 12px;
+}
+
+.mentor-task-list li div {
+  display: grid;
+  gap: 2px;
+}
+
+.mentor-task-list li strong {
+  color: var(--dark-cocoa);
+  font-size: 13px;
+}
+
+.mentor-task-list li span {
+  color: var(--muted);
+  font-size: 12px;
+  text-transform: capitalize;
+}
+
+.mentor-task-dot {
+  border-radius: 50%;
+  flex: 0 0 auto;
+  height: 8px;
+  margin-top: 6px;
+  width: 8px;
+}
+
+.mentor-task-ready {
+  background: var(--solar-yellow);
+  border: 1px solid var(--dark-cocoa);
+}
+
+.mentor-task-in_progress {
+  background: var(--dark-cocoa);
+}
+
+.mentor-task-done {
+  background: #2f7d4b;
+}
+
+.mentor-empty-note {
+  align-items: center;
+  color: var(--muted);
+  display: inline-flex;
+  font-size: 13px;
+  gap: 8px;
+  margin: 0;
+}
+
+.mentor-card-footer {
+  margin-top: auto;
+  padding-top: 8px;
+}
+
+.mentor-card-footer .primary-button {
+  width: 100%;
+}
+
+.mentor-roster-bar {
+  align-items: center;
+  background: var(--pool-light);
+  border: 1.5px solid var(--pool-dark);
+  border-radius: 14px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-top: 16px;
+  padding: 12px 16px;
+}
+
+.mentor-commit-preview {
+  align-items: center;
+  color: var(--dark-cocoa);
+  display: flex;
+  font-size: 13px;
+  gap: 8px;
+  margin: 0;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,

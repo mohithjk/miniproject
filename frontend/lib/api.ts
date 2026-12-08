@@ -32,6 +32,8 @@ import type {
   ConfirmUnderstandingResponse,
   InviteType,
   Member,
+  MentorProjectCard,
+  MentorProjectTree,
   NextWorkRecommendation,
   NodeDetail,
   NotificationItem,
@@ -112,6 +114,20 @@ export const api = {
     const params = new URLSearchParams({ code });
     if (state) params.set("state", state);
     return request<AuthResponse>(`/auth/github/callback?${params.toString()}`);
+  },
+
+  googleLoginUrl(role: string = "mentor", redirect?: string) {
+    const params = new URLSearchParams();
+    if (role) params.set("role", role);
+    if (isSafeInternalRedirect(redirect)) params.set("redirect", redirect.trim());
+    const query = params.toString();
+    return `${apiBaseUrl()}/auth/google/login${query ? `?${query}` : ""}`;
+  },
+
+  exchangeGoogleCode(code: string, state?: string | null) {
+    const params = new URLSearchParams({ code });
+    if (state) params.set("state", state);
+    return request<AuthResponse>(`/auth/google/callback?${params.toString()}`);
   },
 
   getProjects() {
@@ -543,5 +559,112 @@ export const api = {
         method: "DELETE",
       },
     );
+  },
+
+  getMentorProjects() {
+    if (useMockData) {
+      return Promise.resolve(
+        mockProjects.map((project) => {
+          const tree = getMockProjectTree(project.id);
+          const members = mockMembers
+            .filter((m) => m.project_id === project.id)
+            .map((m) => ({
+              user_id: m.user_id,
+              username: m.username || "teammate",
+              role: m.role,
+              avatar_url: null,
+            }));
+          return {
+            project_id: project.id,
+            repo_owner: project.repo_owner,
+            repo_name: project.repo_name,
+            status: project.status,
+            plan_status: project.plan_status,
+            share_token: mockShareLinks.find((l) => l.project_id === project.id && !l.revoked)?.token ?? null,
+            created_at: project.created_at,
+            progress: tree.progress,
+            members,
+            active_tasks: tree.nodes
+              .filter((n) => n.status === "ready" || n.status === "in_progress")
+              .map((n) => ({
+                id: n.id,
+                key: n.key,
+                title: n.title,
+                role: n.role,
+                status: n.status,
+                owner_username: members.find((m) => m.user_id === n.owner_id)?.username ?? null,
+                done_at: n.done_at,
+              })),
+            recent_completed: tree.nodes
+              .filter((n) => n.status === "done")
+              .map((n) => ({
+                id: n.id,
+                key: n.key,
+                title: n.title,
+                role: n.role,
+                status: n.status,
+                owner_username: members.find((m) => m.user_id === n.owner_id)?.username ?? null,
+                done_at: n.done_at,
+              })),
+          } satisfies MentorProjectCard;
+        }),
+      );
+    }
+    return request<MentorProjectCard[]>("/mentor/projects");
+  },
+
+  addMentorProject(token: string) {
+    if (useMockData) {
+      const cleaned = token.trim().split("/").pop() || token.trim();
+      const link = mockShareLinks.find((l) => l.token === cleaned && !l.revoked);
+      const project = mockProjects.find((p) => p.id === link?.project_id) ?? mockProjects[0];
+      if (!project) return Promise.reject(new ApiError("No matching shared project found.", 404));
+      return api.getMentorProjects().then((cards) => cards.find((c) => c.project_id === project.id) ?? cards[0]);
+    }
+    return request<MentorProjectCard>("/mentor/projects", {
+      method: "POST",
+      body: JSON.stringify({ token }),
+    });
+  },
+
+  removeMentorProject(projectId: number) {
+    if (useMockData) {
+      return Promise.resolve({ status: "removed", project_id: projectId });
+    }
+    return request<{ status: string; project_id: number }>(`/mentor/projects/${projectId}`, {
+      method: "DELETE",
+    });
+  },
+
+  getMentorProjectTree(projectId: number) {
+    if (useMockData) {
+      const project = mockProjects.find((p) => p.id === projectId) ?? mockProjects[0];
+      const tree = getMockProjectTree(projectId);
+      const members = mockMembers
+        .filter((m) => m.project_id === projectId)
+        .map((m) => ({
+          user_id: m.user_id,
+          username: m.username || "teammate",
+          role: m.role,
+          avatar_url: null,
+        }));
+      const enrichedNodes = tree.nodes.map((n) => ({
+        ...n,
+        owner_username: members.find((m) => m.user_id === n.owner_id)?.username ?? null,
+      }));
+      return Promise.resolve({
+        project: {
+          id: project.id,
+          repo_owner: project.repo_owner,
+          repo_name: project.repo_name,
+          plan_status: project.plan_status,
+          status: project.status,
+        },
+        tree: { ...tree, nodes: enrichedNodes },
+        members,
+        node_details: {},
+      } satisfies MentorProjectTree);
+    }
+    return request<MentorProjectTree>(`/mentor/projects/${projectId}/tree`);
   },
 };

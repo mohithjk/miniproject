@@ -22,7 +22,11 @@ class UserBase(BaseModel):
 
 class UserResponse(UserBase):
     id: int
-    github_id: int
+    github_id: Optional[int] = None
+    google_id: Optional[str] = None
+    email: Optional[str] = None
+    auth_provider: str = "github"
+    account_role: str = "student"
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -287,9 +291,17 @@ class NodeSchema(BaseModel):
     status: str
     parent_node_id: Optional[int] = None
     owner_id: Optional[int] = None
+    owner_username: Optional[str] = None
     done_at: Optional[datetime] = None
 
     model_config = ConfigDict(from_attributes=True)
+
+
+class MemberSummarySchema(BaseModel):
+    user_id: int
+    username: str
+    role: str
+    avatar_url: Optional[str] = None
 
 
 class ProgressSchema(BaseModel):
@@ -458,3 +470,47 @@ class ViewerTreeResponse(BaseModel):
     project: ViewerProjectInfo
     nodes: list[NodeSchema]
     edges: list[EdgeSchema]
+    members: list[MemberSummarySchema] = Field(default_factory=list)
+
+
+# Mentor Dashboard Schemas
+class MentorWatchRequest(BaseModel):
+    token: str = Field(..., min_length=1)
+
+
+class MentorTaskSummary(BaseModel):
+    id: int
+    key: str
+    title: str
+    role: str
+    status: str
+    owner_username: Optional[str] = None
+    done_at: Optional[datetime] = None
+
+
+class MentorProjectCardResponse(BaseModel):
+    project_id: int
+    repo_owner: str
+    repo_name: str
+    status: str
+    plan_status: str
+    share_token: Optional[str] = None
+    created_at: datetime
+    progress: ProgressSchema
+    members: list[MemberSummarySchema] = Field(default_factory=list)
+    active_tasks: list[MentorTaskSummary] = Field(default_factory=list)
+    recent_completed: list[MentorTaskSummary] = Field(default_factory=list)
+
+
+class MentorNodeDetailSummary(BaseModel):
+    commits_count: int = 0
+    latest_commit_message: Optional[str] = None
+    latest_commit_sha: Optional[str] = None
+    latest_ai_decision: Optional[AIDecisionInfo] = None
+
+
+class MentorProjectTreeResponse(BaseModel):
+    project: ViewerProjectInfo
+    tree: TreeResponse
+    members: list[MemberSummarySchema] = Field(default_factory=list)
+    node_details: dict[int, MentorNodeDetailSummary] = Field(default_factory=dict)

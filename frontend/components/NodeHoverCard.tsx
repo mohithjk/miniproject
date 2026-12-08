@@ -28,12 +28,25 @@ function formatRole(role: string) {
   }
 }
 
+function formatAssignee(task: TreeNode) {
+  if (task.owner_username) {
+    return `@${task.owner_username} (${formatRole(task.role)})`;
+  }
+  if (task.owner_id) {
+    return `${formatRole(task.role)} owner (#${task.owner_id})`;
+  }
+  return `${formatRole(task.role)} team`;
+}
+
 export function NodeHoverCard({
   task,
   unlockedBy,
   waitingOn,
   placement = "top",
 }: NodeHoverCardProps) {
+  const assigneeLabel = formatAssignee(task);
+  const workSummary = task.done_criteria || task.description || "Task deliverables verified.";
+
   return (
     <motion.div
       animate={{ opacity: 1, y: 0, scale: 1 }}
@@ -79,7 +92,7 @@ export function NodeHoverCard({
 
           <p className="hover-note">Will unlock when all of these are done.</p>
           <p className="hover-footer-notify">
-            {formatRole(task.role)} will be notified
+            Assigned: {assigneeLabel}
           </p>
         </div>
       )}
@@ -95,23 +108,21 @@ export function NodeHoverCard({
           </div>
 
           <div className="hover-section">
+            <p className="hover-label">Who is assigned:</p>
+            <p className="hover-role-text">{assigneeLabel}</p>
+          </div>
+
+          <div className="hover-section">
+            <p className="hover-label">What needs to be done:</p>
+            <p className="hover-criteria-text">{workSummary}</p>
+          </div>
+
+          <div className="hover-section">
             <p className="hover-label">Unlocked by:</p>
             <p className="hover-unlocked-text">
               {unlockedBy.length > 0
                 ? unlockedBy.map((n) => `${n.key.toUpperCase()} ${n.title}`).join(", ")
-                : "Initial project plan"}
-            </p>
-          </div>
-
-          <div className="hover-section">
-            <p className="hover-label">Role to start:</p>
-            <p className="hover-role-text">{formatRole(task.role)}</p>
-          </div>
-
-          <div className="hover-section">
-            <p className="hover-label">Done criteria:</p>
-            <p className="hover-criteria-text">
-              {task.done_criteria || "All task objectives verified and functional."}
+                : "Initial project kickoff"}
             </p>
           </div>
 
@@ -130,15 +141,13 @@ export function NodeHoverCard({
           </div>
 
           <div className="hover-section">
-            <p className="hover-label">Role:</p>
-            <p className="hover-role-text">{formatRole(task.role)}</p>
+            <p className="hover-label">Who is working on it:</p>
+            <p className="hover-role-text">{assigneeLabel}</p>
           </div>
 
           <div className="hover-section">
-            <p className="hover-label">Active assignee:</p>
-            <p className="hover-subtext">
-              {task.owner_id ? "demo-user (GitHub)" : `${formatRole(task.role)} team`}
-            </p>
+            <p className="hover-label">What they are building:</p>
+            <p className="hover-criteria-text">{task.description || workSummary}</p>
           </div>
 
           <p className="hover-hint">Click to view commits and AI checks.</p>
@@ -156,15 +165,13 @@ export function NodeHoverCard({
           </div>
 
           <div className="hover-section">
-            <p className="hover-label">Role:</p>
-            <p className="hover-role-text">{formatRole(task.role)}</p>
+            <p className="hover-label">Completed by:</p>
+            <p className="hover-role-text">{assigneeLabel}</p>
           </div>
 
           <div className="hover-section">
-            <p className="hover-label">Completed by:</p>
-            <p className="hover-subtext">
-              {task.owner_id ? "demo-user (GitHub)" : `${formatRole(task.role)} team`}
-            </p>
+            <p className="hover-label">What has been done:</p>
+            <p className="hover-criteria-text">{workSummary}</p>
           </div>
 
           <p className="hover-hint">Click to inspect verification report.</p>

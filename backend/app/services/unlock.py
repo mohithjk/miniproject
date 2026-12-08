@@ -6,8 +6,8 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
-from app.models import Edge, Event, Member, Node, Project
-from app.schemas import EdgeSchema, NodeSchema, ProgressSchema, TreeResponse
+from app.models import Edge, Event, Member, Node, Project, User
+from app.schemas import EdgeSchema, MemberSummarySchema, NodeSchema, ProgressSchema, TreeResponse
 from app.services.notify import notify_role_unlocked
 
 
@@ -223,6 +223,44 @@ def _unique_node_key(desired: str, existing_keys: set[str]) -> str:
     return candidate
 
 
+async def serialize_nodes_with_owners(nodes: list[Node], db: AsyncSession) -> list[NodeSchema]:
+    """Serialize Node ORM rows with resolved owner_username in a single batched User query."""
+    owner_ids = {n.owner_id for n in nodes if n.owner_id is not None}
+    usernames: dict[int, str] = {}
+    if owner_ids:
+        user_rows = (await db.execute(select(User).where(User.id.in_(owner_ids)))).scalars().all()
+        usernames = {u.id: u.username for u in user_rows}
+
+    serialized: list[NodeSchema] = []
+    for node in nodes:
+        schema = NodeSchema.model_validate(node)
+        if node.owner_id is not None:
+            schema.owner_username = usernames.get(node.owner_id)
+        serialized.append(schema)
+    return serialized
+
+
+async def get_project_member_summaries(project_id: int, db: AsyncSession) -> list[MemberSummarySchema]:
+    """Return safe member roster (user_id, username, role, avatar_url) for a project."""
+    rows = (
+        await db.execute(
+            select(Member, User)
+            .join(User, Member.user_id == User.id)
+            .where(Member.project_id == project_id)
+            .order_by(Member.id.asc())
+        )
+    ).all()
+    return [
+        MemberSummarySchema(
+            user_id=user.id,
+            username=user.username,
+            role=member.role,
+            avatar_url=user.avatar_url,
+        )
+        for member, user in rows
+    ]
+
+
 async def build_tree_response(project_id: int, db: AsyncSession) -> TreeResponse:
     """Construct full TreeResponse for a project from persisted nodes and edges."""
     nodes = (
@@ -241,7 +279,7 @@ async def build_tree_response(project_id: int, db: AsyncSession) -> TreeResponse
 
     return TreeResponse(
         project_id=project_id,
-        nodes=[NodeSchema.model_validate(n) for n in nodes],
+        nodes=await serialize_nodes_with_owners(list(nodes), db),
         edges=[EdgeSchema.model_validate(e) for e in edges],
         progress=ProgressSchema(done=done_nodes, total=total_nodes, percentage=percentage),
         last_event_id=last_event_id,

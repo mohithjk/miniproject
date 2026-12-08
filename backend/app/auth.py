@@ -2,7 +2,7 @@
 import secrets
 from datetime import datetime, timedelta, timezone
 from typing import Optional
-from urllib.parse import quote, urlsplit
+from urllib.parse import quote, urlencode, urlsplit
 
 import httpx
 import jwt
@@ -205,11 +205,15 @@ def validate_safe_redirect(redirect: Optional[str]) -> Optional[str]:
     return cleaned
 
 
-def create_oauth_state(redirect_to: Optional[str], role: Optional[str]) -> str:
+def create_oauth_state(
+    redirect_to: Optional[str],
+    role: Optional[str],
+    purpose: str = "github_oauth_state",
+) -> str:
     """Create a short-lived signed JWT carrying validated OAuth redirect & role."""
     now = datetime.now(timezone.utc)
     payload = {
-        "purpose": "github_oauth_state",
+        "purpose": purpose,
         "nonce": secrets.token_urlsafe(16),
         "redirect": redirect_to,
         "role": role,
@@ -219,7 +223,10 @@ def create_oauth_state(redirect_to: Optional[str], role: Optional[str]) -> str:
     return jwt.encode(payload, settings.SECRET_KEY, algorithm=settings.JWT_ALGORITHM)
 
 
-def decode_oauth_state(state: str) -> tuple[Optional[str], Optional[str]]:
+def decode_oauth_state(
+    state: str,
+    expected_purpose: str = "github_oauth_state",
+) -> tuple[Optional[str], Optional[str]]:
     """Verify and extract redirect path and role from a signed OAuth state token."""
     try:
         payload = jwt.decode(state, settings.SECRET_KEY, algorithms=[settings.JWT_ALGORITHM])
@@ -229,7 +236,7 @@ def decode_oauth_state(state: str) -> tuple[Optional[str], Optional[str]]:
             detail="Invalid or expired OAuth state",
         )
 
-    if payload.get("purpose") != "github_oauth_state":
+    if payload.get("purpose") != expected_purpose:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Invalid OAuth state",
@@ -343,12 +350,16 @@ async def github_callback(
         user.username = username
         user.avatar_url = avatar_url
         user.gh_token_enc = encrypted_token
+        if role in {"student", "mentor"}:
+            user.account_role = role
     else:
         user = User(
             github_id=gh_id,
             username=username,
             avatar_url=avatar_url,
             gh_token_enc=encrypted_token,
+            auth_provider="github",
+            account_role=role if role in {"student", "mentor"} else "student",
         )
         db.add(user)
 
@@ -362,5 +373,150 @@ async def github_callback(
         token_type="bearer",
         user=UserResponse.model_validate(user),
         redirect_to=redirect_to,
-        role=role,
+        role=role or user.account_role,
+    )
+
+
+# --- Google OAuth Endpoints (Mentor Sign-In) ---
+@auth_router.get("/google/login")
+async def google_login(
+    role: Optional[str] = "mentor",
+    redirect: Optional[str] = None,
+    state: Optional[str] = None,
+):
+    """Redirect mentor to Google OAuth consent screen with signed state."""
+    if not settings.GOOGLE_CLIENT_ID:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Google OAuth is not configured",
+        )
+
+    if state is not None:
+        if len(state) < 16 or len(state) > 128:
+            raise HTTPException(status_code=400, detail="Invalid OAuth state")
+        state_token = state
+    else:
+        safe_redirect = validate_safe_redirect(redirect)
+        safe_role = role if role in {"student", "mentor"} else "mentor"
+        state_token = create_oauth_state(
+            safe_redirect,
+            safe_role,
+            purpose="google_oauth_state",
+        )
+
+    google_auth_url = "https://accounts.google.com/o/oauth2/v2/auth?" + urlencode(
+        {
+            "client_id": settings.GOOGLE_CLIENT_ID,
+            "redirect_uri": settings.GOOGLE_REDIRECT_URI,
+            "response_type": "code",
+            "scope": "openid email profile",
+            "access_type": "online",
+            "prompt": "select_account",
+            "state": state_token,
+        }
+    )
+    return RedirectResponse(url=google_auth_url)
+
+
+@auth_router.get("/google/callback", response_model=TokenResponse)
+async def google_callback(
+    code: str,
+    state: Optional[str] = None,
+    db: AsyncSession = Depends(get_db),
+):
+    """Exchange Google OAuth code for user profile, upsert mentor User, and return JWT."""
+    if not settings.GOOGLE_CLIENT_ID or not settings.GOOGLE_CLIENT_SECRET:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Google OAuth is not configured",
+        )
+
+    redirect_to: Optional[str] = None
+    role: Optional[str] = "mentor"
+    if state is not None:
+        redirect_to, parsed_role = decode_oauth_state(
+            state,
+            expected_purpose="google_oauth_state",
+        )
+        if parsed_role:
+            role = parsed_role
+
+    async with httpx.AsyncClient() as client:
+        token_res = await client.post(
+            "https://oauth2.googleapis.com/token",
+            data={
+                "client_id": settings.GOOGLE_CLIENT_ID,
+                "client_secret": settings.GOOGLE_CLIENT_SECRET,
+                "code": code,
+                "redirect_uri": settings.GOOGLE_REDIRECT_URI,
+                "grant_type": "authorization_code",
+            },
+            headers={"Accept": "application/json"},
+        )
+        if token_res.status_code != status.HTTP_200_OK:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Failed to retrieve token from Google",
+            )
+
+        token_data = token_res.json()
+        google_access_token = token_data.get("access_token")
+        if not google_access_token:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Google OAuth error: {token_data.get('error_description', 'No access token')}",
+            )
+
+        user_res = await client.get(
+            "https://openidconnect.googleapis.com/v1/userinfo",
+            headers={"Authorization": f"Bearer {google_access_token}"},
+        )
+        if user_res.status_code != status.HTTP_200_OK:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Failed to fetch user profile from Google",
+            )
+
+        profile = user_res.json()
+        google_sub = str(profile.get("sub") or "")
+        if not google_sub:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Google profile missing account identifier",
+            )
+        email = profile.get("email")
+        display_name = (profile.get("name") or "").strip()
+        fallback_name = email.split("@")[0] if isinstance(email, str) and "@" in email else f"mentor_{google_sub[:8]}"
+        username = display_name or fallback_name
+        avatar_url = profile.get("picture")
+
+    stmt = select(User).where(User.google_id == google_sub)
+    user = (await db.execute(stmt)).scalar_one_or_none()
+    if user:
+        user.username = username
+        user.email = email
+        user.avatar_url = avatar_url
+        user.auth_provider = "google"
+        user.account_role = role or "mentor"
+    else:
+        user = User(
+            google_id=google_sub,
+            email=email,
+            username=username,
+            avatar_url=avatar_url,
+            auth_provider="google",
+            account_role=role or "mentor",
+        )
+        db.add(user)
+
+    await db.commit()
+    await db.refresh(user)
+
+    jwt_token = create_access_token(user.id)
+    return TokenResponse(
+        access_token=jwt_token,
+        token_type="bearer",
+        user=UserResponse.model_validate(user),
+        redirect_to=redirect_to,
+        role=user.account_role,
     )

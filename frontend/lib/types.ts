@@ -1,6 +1,10 @@
 export type User = {
   id: number;
-  github_id: number;
+  github_id: number | null;
+  google_id?: string | null;
+  email?: string | null;
+  auth_provider?: string;
+  account_role?: "student" | "mentor" | string;
   username: string;
   avatar_url: string | null;
 };
@@ -145,6 +149,7 @@ export type TreeNode = {
   status: "locked" | "ready" | "in_progress" | "done";
   parent_node_id?: number | null;
   owner_id: number | null;
+  owner_username?: string | null;
   done_at: string | null;
 };
 
@@ -234,6 +239,13 @@ export type ShareLink = {
   share_url: string;
 };
 
+export type MemberSummary = {
+  user_id: number;
+  username: string;
+  role: string;
+  avatar_url: string | null;
+};
+
 export type ViewerTree = {
   project: {
     id: number;
@@ -244,4 +256,51 @@ export type ViewerTree = {
   };
   nodes: TreeNode[];
   edges: TreeEdge[];
+  members?: MemberSummary[];
+};
+
+export type MentorTaskSummary = {
+  id: number;
+  key: string;
+  title: string;
+  role: Role | string;
+  status: TreeNode["status"] | string;
+  owner_username?: string | null;
+  done_at?: string | null;
+};
+
+export type MentorProjectCard = {
+  project_id: number;
+  repo_owner: string;
+  repo_name: string;
+  status: string;
+  plan_status: string;
+  share_token?: string | null;
+  created_at: string;
+  progress: {
+    done: number;
+    total: number;
+    percentage: number;
+  };
+  members: MemberSummary[];
+  active_tasks: MentorTaskSummary[];
+  recent_completed: MentorTaskSummary[];
+};
+
+export type MentorNodeDetailSummary = {
+  commits_count: number;
+  latest_commit_message: string | null;
+  latest_commit_sha: string | null;
+  latest_ai_decision: {
+    verdict: string;
+    confidence: number;
+    reason: string;
+  } | null;
+};
+
+export type MentorProjectTree = {
+  project: ViewerTree["project"];
+  tree: ProjectTree;
+  members: MemberSummary[];
+  node_details: Record<string, MentorNodeDetailSummary>;
 };

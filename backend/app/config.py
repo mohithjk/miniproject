@@ -30,6 +30,11 @@ class Settings(BaseSettings):
     GITHUB_CLIENT_SECRET: str = ""
     GITHUB_REDIRECT_URI: str = "http://localhost:3000/auth/callback"
 
+    # Google OAuth (Mentor Sign-In)
+    GOOGLE_CLIENT_ID: str = ""
+    GOOGLE_CLIENT_SECRET: str = ""
+    GOOGLE_REDIRECT_URI: str = "http://localhost:3000/auth/callback"
+
     # Completion Scoring Thresholds (Core Rule 4)
     SCORE_PR_MERGED: float = 0.5
     SCORE_CI_PASSED: float = 0.2

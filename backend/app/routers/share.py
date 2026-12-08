@@ -13,11 +13,11 @@ from app.models import Edge, Event, Invite, Node, Project, ShareLink
 from app.rate_limiter import RateLimiter
 from app.schemas import (
     EdgeSchema,
-    NodeSchema,
     ShareLinkResponse,
     ViewerProjectInfo,
     ViewerTreeResponse,
 )
+from app.services.unlock import get_project_member_summaries, serialize_nodes_with_owners
 
 router = APIRouter(tags=["share"])
 viewer_limiter = RateLimiter(requests_limit=60, window_seconds=60)
@@ -186,6 +186,7 @@ async def view_shared_tree(
             plan_status=project.plan_status,
             status=project.status,
         ),
-        nodes=[NodeSchema.model_validate(n) for n in nodes],
+        nodes=await serialize_nodes_with_owners(list(nodes), db),
         edges=[EdgeSchema.model_validate(e) for e in edges],
+        members=await get_project_member_summaries(project.id, db),
     )

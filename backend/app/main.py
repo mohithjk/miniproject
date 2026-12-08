@@ -9,6 +9,7 @@ from app.db import get_db
 from app.routers.demo import router as demo_router
 from app.routers.invites import router as invites_router
 from app.routers.members import router as members_router
+from app.routers.mentor import router as mentor_router
 from app.routers.nodes import router as nodes_router
 from app.routers.notifications import router as notifications_router
 from app.routers.plan import router as plan_router
@@ -39,6 +40,7 @@ app.include_router(auth_router)
 app.include_router(projects_router)
 app.include_router(summary_router)
 app.include_router(members_router)
+app.include_router(mentor_router)
 app.include_router(invites_router)
 app.include_router(plan_router)
 app.include_router(tree_router)

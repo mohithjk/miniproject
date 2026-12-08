@@ -1,11 +1,13 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import Link from "next/link";
 import { useParams } from "next/navigation";
-import { Check, Clock3, Eye, GitBranch, X } from "lucide-react";
+import { Check, Clock3, Eye, GitBranch, Plus, X } from "lucide-react";
 import { Brand } from "@/components/Brand";
 import { TreeCanvas } from "@/components/TreeCanvas";
 import { ApiError, api } from "@/lib/api";
+import { getCurrentUser } from "@/lib/auth";
 import type { ProjectTree, TreeNode } from "@/lib/types";
 
 export default function SharedTreePage() {
@@ -17,6 +19,9 @@ export default function SharedTreePage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [errorStatus, setErrorStatus] = useState<number | null>(null);
+  const [isMentorUser, setIsMentorUser] = useState(false);
+  const [savedToDashboard, setSavedToDashboard] = useState<number | null>(null);
+  const [savingWatch, setSavingWatch] = useState(false);
   const polling = useRef(false);
   const returnFocus = useRef<HTMLElement | null>(null);
   const detailPanel = useRef<HTMLElement | null>(null);
@@ -59,10 +64,23 @@ export default function SharedTreePage() {
   }, [token]);
 
   useEffect(() => {
+    setIsMentorUser(getCurrentUser()?.role === "mentor");
     void loadTree();
     const interval = window.setInterval(() => void loadTree(), 5000);
     return () => window.clearInterval(interval);
   }, [loadTree]);
+
+  async function saveToMentorDashboard() {
+    setSavingWatch(true);
+    try {
+      const added = await api.addMentorProject(token);
+      setSavedToDashboard(added.project_id);
+    } catch {
+      // Leave viewer usable even if save fails
+    } finally {
+      setSavingWatch(false);
+    }
+  }
 
   useEffect(() => {
     if (selectedNodeId === undefined) return;
@@ -110,7 +128,26 @@ export default function SharedTreePage() {
     <main className="tree-page viewer-page">
       <header className="dashboard-header">
         <Brand />
-        <span className="viewer-mode"><Eye aria-hidden="true" size={15} /> Read-only viewer</span>
+        <div className="tree-heading-actions">
+          {isMentorUser && (
+            savedToDashboard ? (
+              <Link className="secondary-button" href={`/mentor/projects/${savedToDashboard}`}>
+                Open in Mentor Dashboard
+              </Link>
+            ) : (
+              <button
+                className="secondary-button"
+                disabled={savingWatch}
+                onClick={() => void saveToMentorDashboard()}
+                type="button"
+              >
+                <Plus aria-hidden="true" size={14} />
+                {savingWatch ? "Saving..." : "Save to Mentor Dashboard"}
+              </button>
+            )
+          )}
+          <span className="viewer-mode"><Eye aria-hidden="true" size={15} /> Read-only viewer</span>
+        </div>
       </header>
 
       <section className="tree-content">

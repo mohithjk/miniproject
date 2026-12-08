@@ -42,9 +42,19 @@ export default function AcceptInvitePage() {
     try {
       const data = await api.getInvite(token);
 
-      // If mentor invite, route directly to viewer without flashing join UI
+      // If mentor invite, add to Mentor Dashboard when signed in as mentor, else open public viewer
       if (data.invite.type === "mentor") {
         redirectingToViewer = true;
+        const current = getCurrentUser();
+        if (current?.role === "mentor") {
+          try {
+            await api.addMentorProject(data.invite.token);
+            router.replace(`/mentor/projects/${data.project.id}`);
+            return;
+          } catch {
+            // Fall back to public viewer if saving fails
+          }
+        }
         router.replace(`/view/${data.invite.token}`);
         return;
       }
