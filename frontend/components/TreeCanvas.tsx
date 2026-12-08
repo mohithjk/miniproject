@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import dagre from "dagre";
 import { AnimatePresence } from "framer-motion";
-import { HelpCircle, X } from "lucide-react";
+import { GitBranch, HelpCircle, X } from "lucide-react";
 import {
   Background,
   Controls,
@@ -32,10 +32,65 @@ type TreeNodeData = {
   isDimmed: boolean;
 };
 
-type TreeFlowNode = Node<TreeNodeData, "task">;
+type TreeFlowNode = Node<TreeNodeData, "task" | "pivotNode">;
 
 const NODE_WIDTH = 260;
 const NODE_HEIGHT = 128;
+const PIVOT_SIZE = 112;
+
+function PivotNode({ data }: NodeProps<TreeFlowNode>) {
+  const { task, unlockedBy, waitingOn, positionY, isHighlighted, isDimmed } = data;
+  const [showPopup, setShowPopup] = useState(false);
+  const hoverTimer = useRef<number | null>(null);
+
+  const handleMouseEnter = () => {
+    hoverTimer.current = window.setTimeout(() => setShowPopup(true), 150);
+  };
+  const handleMouseLeave = () => {
+    if (hoverTimer.current) {
+      clearTimeout(hoverTimer.current);
+      hoverTimer.current = null;
+    }
+    setShowPopup(false);
+  };
+
+  const placement = positionY < 180 ? "bottom" : "top";
+
+  return (
+    <div
+      className={`tree-node-wrapper ${isHighlighted ? "highlighted" : ""} ${isDimmed ? "dimmed" : ""}`}
+      onMouseEnter={handleMouseEnter}
+      onMouseLeave={handleMouseLeave}
+      onTouchStart={() => setShowPopup((prev) => !prev)}
+    >
+      <button
+        aria-describedby={showPopup ? `hovercard-${task.id}` : undefined}
+        aria-label={`Idea Pivot: ${task.title}`}
+        className="tree-pivot-circle w-28 h-28 rounded-full"
+        onBlur={() => setShowPopup(false)}
+        onClick={() => data.onSelect(task)}
+        onFocus={() => setShowPopup(true)}
+        type="button"
+      >
+        <Handle className="tree-handle tree-handle-target" position={Position.Left} type="target" />
+        <GitBranch aria-hidden="true" className="pivot-circle-icon" size={18} />
+        <span className="pivot-circle-label">Idea Pivot</span>
+        <Handle className="tree-handle tree-handle-source" position={Position.Right} type="source" />
+      </button>
+
+      <AnimatePresence>
+        {showPopup && (
+          <NodeHoverCard
+            placement={placement}
+            task={task}
+            unlockedBy={unlockedBy}
+            waitingOn={waitingOn}
+          />
+        )}
+      </AnimatePresence>
+    </div>
+  );
+}
 
 function WorkNode({ data }: NodeProps<TreeFlowNode>) {
   const { task, unlockedBy, waitingOn, positionY, isHighlighted, isDimmed } = data;
@@ -88,7 +143,11 @@ function WorkNode({ data }: NodeProps<TreeFlowNode>) {
         <Handle className="tree-handle tree-handle-target" position={Position.Left} type="target" />
         <span className="tree-node-topline">
           <span className="tree-node-key">{task.key}</span>
-          <span className={`tree-status-dot tree-status-dot-${task.status}`} />
+          {task.status === "archived" ? (
+            <span className="archived-pill">Archived</span>
+          ) : (
+            <span className={`tree-status-dot tree-status-dot-${task.status}`} />
+          )}
         </span>
         <span className="tree-node-title">{task.title}</span>
         <span className="tree-node-role">{task.role.replace("_", " / ")}</span>
@@ -111,9 +170,11 @@ function WorkNode({ data }: NodeProps<TreeFlowNode>) {
   );
 }
 
-const nodeTypes = { task: WorkNode };
+const nodeTypes = { task: WorkNode, pivotNode: PivotNode };
 
-const LEGEND_ITEMS: { status: TreeNode["status"]; label: string; dotClass: string }[] = [
+type LegendStatus = "locked" | "ready" | "in_progress" | "done";
+
+const LEGEND_ITEMS: { status: LegendStatus; label: string; dotClass: string }[] = [
   { status: "locked", label: "Locked", dotClass: "locked" },
   { status: "ready", label: "Ready", dotClass: "ready" },
   { status: "in_progress", label: "In progress", dotClass: "progress" },
@@ -164,6 +225,7 @@ function TreeCanvasInner({
       ready: 0,
       in_progress: 0,
       done: 0,
+      archived: 0,
     };
     tree.nodes.forEach((node) => {
       if (counts[node.status] !== undefined) {
@@ -197,7 +259,13 @@ function TreeCanvasInner({
     // Horizontal Left-to-Right layout: ranksep 140 (horizontal gap between steps), nodesep 50 (vertical gap between sibling nodes)
     graph.setGraph({ rankdir: "LR", nodesep: 50, ranksep: 140, marginx: 80, marginy: 90 });
 
-    tree.nodes.forEach((node) => graph.setNode(String(node.id), { width: NODE_WIDTH, height: NODE_HEIGHT }));
+    tree.nodes.forEach((node) => {
+      const isPivot = node.node_type === "pivot";
+      graph.setNode(String(node.id), {
+        width: isPivot ? PIVOT_SIZE : NODE_WIDTH,
+        height: isPivot ? PIVOT_SIZE : NODE_HEIGHT,
+      });
+    });
     tree.edges.forEach((edge) => {
       if (edge.state !== "hidden") graph.setEdge(String(edge.from_node), String(edge.to_node));
     });
@@ -205,11 +273,14 @@ function TreeCanvasInner({
 
     const positions: Record<string, { x: number; y: number }> = {};
     tree.nodes.forEach((node) => {
+      const isPivot = node.node_type === "pivot";
+      const w = isPivot ? PIVOT_SIZE : NODE_WIDTH;
+      const h = isPivot ? PIVOT_SIZE : NODE_HEIGHT;
       const pos = graph.node(String(node.id));
       if (pos) {
         positions[String(node.id)] = {
-          x: pos.x - NODE_WIDTH / 2,
-          y: pos.y - NODE_HEIGHT / 2,
+          x: pos.x - w / 2,
+          y: pos.y - h / 2,
         };
       }
     });
@@ -234,7 +305,7 @@ function TreeCanvasInner({
 
       return {
         id: String(task.id),
-        type: "task",
+        type: task.node_type === "pivot" ? "pivotNode" : "task",
         position: { x: pos.x, y: pos.y },
         targetPosition: Position.Left,
         sourcePosition: Position.Right,
@@ -444,6 +515,8 @@ function TreeCanvasInner({
           nodeColor={(node) => {
             const task = (node.data as TreeNodeData)?.task;
             if (!task) return "#CBD5E1";
+            if (task.node_type === "pivot") return "#FFD33D";
+            if (task.status === "archived") return "#E2E8F0";
             if (task.status === "done") return "#3D231E";
             if (task.status === "in_progress") return "#D7EFF4";
             if (task.status === "ready") return "#FFE066";

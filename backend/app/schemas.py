@@ -145,6 +145,7 @@ class ProjectResponse(BaseModel):
     readme_text: Optional[str] = None
     project_understanding: Optional[dict[str, Any]] = None
     understanding_confirmed: bool = False
+    pending_pivot_prompt: Optional[dict[str, Any]] = None
     plan_status: str
     status: str
     summary_confirmed: bool = False
@@ -288,6 +289,7 @@ class NodeSchema(BaseModel):
     role: str
     done_criteria: str
     path_hints: list[str] = Field(default_factory=list)
+    node_type: str = "task"
     status: str
     parent_node_id: Optional[int] = None
     owner_id: Optional[int] = None
@@ -340,6 +342,27 @@ class AdvanceNodeResponse(BaseModel):
     new_edges: list[EdgeSchema]
     project_complete: bool
     tree: TreeResponse
+
+
+class CheckIdeaChangeResponse(BaseModel):
+    change_detected: bool
+    confidence: float
+    detected_summary: str
+    question_for_user: str
+    pending_pivot_prompt: Optional[dict[str, Any]] = None
+
+
+class ConfirmPivotRequest(BaseModel):
+    confirmed: bool
+    change_summary: Optional[str] = None
+
+
+class ConfirmPivotResponse(BaseModel):
+    status: str
+    pivot_node: Optional[NodeSchema] = None
+    initial_task_node: Optional[NodeSchema] = None
+    understanding: Optional[dict[str, Any]] = None
+    tree: Optional[TreeResponse] = None
 
 
 class MatchedCommitDetail(BaseModel):
@@ -483,6 +506,7 @@ class MentorTaskSummary(BaseModel):
     key: str
     title: str
     role: str
+    node_type: str = "task"
     status: str
     owner_username: Optional[str] = None
     done_at: Optional[datetime] = None

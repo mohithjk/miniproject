@@ -226,13 +226,22 @@ export default function SharedTreePage() {
                   <div className="detail-body">
                     <span className={`detail-status detail-status-${selectedNode.status}`}>{selectedNode.status.replace("_", " ")}</span>
                     <section>
-                      <h3>Description</h3>
+                      <h3>{selectedNode.node_type === "pivot" ? "Pivot summary" : "Description"}</h3>
                       <p>{selectedNode.description || "No description provided."}</p>
                     </section>
-                    <section>
-                      <h3>Done criteria</h3>
-                      <p>{selectedNode.done_criteria || "No done criteria provided."}</p>
-                    </section>
+                    {selectedNode.node_type === "pivot" ? (
+                      selectedNode.done_at ? (
+                        <section>
+                          <h3>Pivot timestamp</h3>
+                          <p>{new Date(selectedNode.done_at).toLocaleString()}</p>
+                        </section>
+                      ) : null
+                    ) : (
+                      <section>
+                        <h3>Done criteria</h3>
+                        <p>{selectedNode.done_criteria || "No done criteria provided."}</p>
+                      </section>
+                    )}
                     <section>
                       <h3>Assignment</h3>
                       <p>{selectedNode.owner_id ? "Assigned to a project member." : "Not assigned."}</p>

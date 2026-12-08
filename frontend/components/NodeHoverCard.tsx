@@ -1,7 +1,7 @@
 "use client";
 
 import { motion } from "framer-motion";
-import { Check, Clock, Lock, Sparkles } from "lucide-react";
+import { Archive, Check, Clock, GitBranch, Lock, Sparkles } from "lucide-react";
 import type { TreeNode } from "@/lib/types";
 
 type NodeHoverCardProps = {
@@ -60,8 +60,51 @@ export function NodeHoverCard({
     >
       <div className="hover-accent-line" />
 
+      {/* 0. CIRCULAR PIVOT CHECKPOINT */}
+      {task.node_type === "pivot" ? (
+        <div className="hover-card-content">
+          <div className="hover-header">
+            <span className="hover-badge hover-badge-pivot">
+              <GitBranch aria-hidden="true" size={12} /> Idea Pivot
+            </span>
+            <span className="hover-key">{task.key.toUpperCase()}</span>
+          </div>
+
+          <div className="hover-section">
+            <p className="hover-label">Direction updated:</p>
+            <p className="hover-role-text">{task.title}</p>
+          </div>
+
+          <div className="hover-section">
+            <p className="hover-label">Pivot summary:</p>
+            <p className="hover-criteria-text">{task.description || workSummary}</p>
+          </div>
+
+          <p className="hover-hint">Click the circle to view updated understanding.</p>
+        </div>
+      ) : task.status === "archived" ? (
+        <div className="hover-card-content">
+          <div className="hover-header">
+            <span className="hover-badge hover-badge-archived">
+              <Archive aria-hidden="true" size={12} /> Archived
+            </span>
+            <span className="hover-key">{task.key.toUpperCase()}</span>
+          </div>
+
+          <div className="hover-section">
+            <p className="hover-label">Status:</p>
+            <p className="hover-subtext">Superseded when the project pivoted.</p>
+          </div>
+
+          <div className="hover-section">
+            <p className="hover-label">Previous assignee:</p>
+            <p className="hover-role-text">{assigneeLabel}</p>
+          </div>
+        </div>
+      ) : null}
+
       {/* 1. LOCKED NODES */}
-      {task.status === "locked" && (
+      {task.node_type !== "pivot" && task.status === "locked" && (
         <div className="hover-card-content">
           <div className="hover-header">
             <span className="hover-badge hover-badge-locked">
@@ -98,7 +141,7 @@ export function NodeHoverCard({
       )}
 
       {/* 2. READY NODES */}
-      {task.status === "ready" && (
+      {task.node_type !== "pivot" && task.status === "ready" && (
         <div className="hover-card-content">
           <div className="hover-header">
             <span className="hover-badge hover-badge-ready">
@@ -131,7 +174,7 @@ export function NodeHoverCard({
       )}
 
       {/* 3. IN PROGRESS NODES */}
-      {task.status === "in_progress" && (
+      {task.node_type !== "pivot" && task.status === "in_progress" && (
         <div className="hover-card-content">
           <div className="hover-header">
             <span className="hover-badge hover-badge-progress">
@@ -155,7 +198,7 @@ export function NodeHoverCard({
       )}
 
       {/* 4. DONE NODES */}
-      {task.status === "done" && (
+      {task.node_type !== "pivot" && task.status === "done" && (
         <div className="hover-card-content">
           <div className="hover-header">
             <span className="hover-badge hover-badge-done">

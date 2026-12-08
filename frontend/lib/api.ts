@@ -29,6 +29,8 @@ import {
 import type {
   AdvanceNodeResponse,
   AuthResponse,
+  CheckIdeaChangeResponse,
+  ConfirmPivotResponse,
   ConfirmUnderstandingResponse,
   InviteType,
   Member,
@@ -301,6 +303,19 @@ export const api = {
   advanceNode(projectId: number, nodeId: number) {
     return request<AdvanceNodeResponse>(`/projects/${projectId}/nodes/${nodeId}/advance`, {
       method: "POST",
+    });
+  },
+
+  checkIdeaChange(projectId: number) {
+    return request<CheckIdeaChangeResponse>(`/projects/${projectId}/check-idea-change`, {
+      method: "POST",
+    });
+  },
+
+  confirmPivot(projectId: number, payload: { confirmed: boolean; change_summary?: string }) {
+    return request<ConfirmPivotResponse>(`/projects/${projectId}/confirm-pivot`, {
+      method: "POST",
+      body: JSON.stringify(payload),
     });
   },
 

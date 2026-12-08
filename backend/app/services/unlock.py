@@ -270,7 +270,7 @@ async def build_tree_response(project_id: int, db: AsyncSession) -> TreeResponse
         await db.execute(select(Edge).where(Edge.project_id == project_id).order_by(Edge.id.asc()))
     ).scalars().all()
 
-    total_nodes = len(nodes)
+    total_nodes = sum(1 for n in nodes if n.status != "archived")
     done_nodes = sum(1 for n in nodes if n.status == "done")
     percentage = round((done_nodes / total_nodes) * 100, 1) if total_nodes > 0 else 0.0
     last_event_id = (
@@ -487,7 +487,7 @@ async def advance_node_incremental(
             )
         )
 
-    remaining_open = [n for n in (*all_nodes, *created_nodes) if n.status != "done"]
+    remaining_open = [n for n in (*all_nodes, *created_nodes) if n.status not in {"done", "archived"}]
     project_complete = bool(ai_res.get("project_complete")) and len(remaining_open) == 0
     if project_complete and project.status != "completed":
         project.status = "completed"
@@ -511,4 +511,183 @@ async def advance_node_incremental(
         "new_nodes": created_nodes,
         "new_edges": created_edges,
         "project_complete": project_complete,
+    }
+
+
+async def execute_project_pivot(
+    project: Project,
+    change_summary: str,
+    db: AsyncSession,
+) -> dict[str, Any]:
+    """
+    Archive active pre-pivot tasks, insert a circular pivot checkpoint node linked
+    to the latest done node, revise project_understanding, and generate the first
+    new ready task node branching from the pivot node.
+    """
+    from ai import ai_interface
+
+    all_nodes = (
+        await db.execute(select(Node).where(Node.project_id == project.id).order_by(Node.id.asc()))
+    ).scalars().all()
+    existing_keys = {n.key for n in all_nodes}
+
+    # 1. Archive unfinished ready/in_progress task nodes
+    for existing_node in all_nodes:
+        if existing_node.node_type == "task" and existing_node.status in {"ready", "in_progress"}:
+            existing_node.status = "archived"
+
+    # 2. Find most recently completed node to anchor the circular pivot checkpoint
+    done_nodes = [n for n in all_nodes if n.status == "done"]
+    parent_done = max(
+        done_nodes,
+        key=lambda n: (n.done_at.isoformat() if n.done_at else "", n.id),
+    ) if done_nodes else None
+
+    completed_payload = [
+        {
+            "key": n.key,
+            "title": n.title,
+            "role": n.role,
+            "done_criteria": n.done_criteria,
+            "node_type": n.node_type,
+        }
+        for n in done_nodes
+    ]
+    previous_understanding = project.project_understanding or {
+        "summary": project.readme_text or f"{project.repo_owner}/{project.repo_name}",
+        "already_built": [],
+        "remaining_goals": [],
+        "suggested_roles": await _project_available_roles(project, db),
+    }
+
+    revised = await ai_interface.revise_project_understanding(
+        previous_understanding=previous_understanding,
+        change_summary=change_summary,
+        completed_nodes=completed_payload,
+        readme=project.readme_text or "",
+    )
+    if isinstance(previous_understanding.get("confirmed_roles"), list):
+        revised["confirmed_roles"] = previous_understanding["confirmed_roles"]
+
+    # 3. Create the circular pivot checkpoint node (status='done', node_type='pivot')
+    pivot_key = _unique_node_key(f"pivot_{len(all_nodes) + 1}", existing_keys)
+    pivot_role = str((revised.get("suggested_roles") or ["backend"])[0])
+    pivot_node = Node(
+        project_id=project.id,
+        key=pivot_key,
+        title=revised.get("pivot_title") or "Idea Updated",
+        description=change_summary,
+        role=pivot_role,
+        done_criteria=f"Confirmed direction shift: {change_summary}",
+        path_hints=[],
+        node_type="pivot",
+        status="done",
+        parent_node_id=parent_done.id if parent_done else None,
+        owner_id=project.owner_id,
+        done_at=datetime.now(timezone.utc),
+    )
+    db.add(pivot_node)
+    await db.flush()
+
+    if parent_done is not None:
+        db.add(
+            Edge(
+                project_id=project.id,
+                from_node=parent_done.id,
+                to_node=pivot_node.id,
+                state="solid",
+            )
+        )
+
+    # 4. Update project understanding and clear pending prompt
+    project.project_understanding = revised
+    project.understanding_confirmed = True
+    project.pending_pivot_prompt = None
+    project.plan_status = "approved"
+    project.status = "active"
+    await db.flush()
+
+    # 5. Generate first new ready task branching from the circular pivot node
+    available_roles = await _project_available_roles(project, db)
+    next_res = await ai_interface.generate_next_nodes(
+        project_understanding=revised,
+        completed_nodes=[
+            *completed_payload,
+            {
+                "key": pivot_node.key,
+                "title": pivot_node.title,
+                "role": pivot_node.role,
+                "node_type": "pivot",
+                "done_criteria": pivot_node.done_criteria,
+            },
+        ],
+        active_nodes=[],
+        available_roles=available_roles,
+        latest_diff=change_summary,
+        max_nodes=1,
+        anchor_node_key=pivot_node.key,
+    )
+
+    first_spec = next_res["nodes"][0]
+    new_key = _unique_node_key(first_spec["key"], existing_keys)
+    new_role = str(first_spec["role"])
+    owner_id = await _resolve_unique_role_owner(project.id, new_role, db)
+    if owner_id is None:
+        owner_id = project.owner_id
+
+    initial_task_node = Node(
+        project_id=project.id,
+        key=new_key,
+        title=first_spec["title"],
+        description=first_spec.get("description", ""),
+        role=new_role,
+        done_criteria=first_spec.get("done_criteria", ""),
+        path_hints=first_spec.get("path_hints", []),
+        node_type="task",
+        status="ready",
+        parent_node_id=pivot_node.id,
+        owner_id=owner_id,
+    )
+    db.add(initial_task_node)
+    await db.flush()
+
+    db.add(
+        Edge(
+            project_id=project.id,
+            from_node=pivot_node.id,
+            to_node=initial_task_node.id,
+            state="dotted",
+        )
+    )
+
+    await notify_role_unlocked(
+        db=db,
+        project_id=project.id,
+        role=initial_task_node.role,
+        node_id=initial_task_node.id,
+        node_key=initial_task_node.key,
+        node_title=initial_task_node.title,
+    )
+    db.add(
+        Event(
+            project_id=project.id,
+            type="project_pivoted",
+            payload={
+                "pivot_node_id": pivot_node.id,
+                "pivot_node_key": pivot_node.key,
+                "pivot_title": pivot_node.title,
+                "change_summary": change_summary,
+                "new_node_id": initial_task_node.id,
+                "new_node_key": initial_task_node.key,
+            },
+        )
+    )
+
+    await db.commit()
+    await db.refresh(pivot_node)
+    await db.refresh(initial_task_node)
+    return {
+        "pivot_node": pivot_node,
+        "initial_task_node": initial_task_node,
+        "understanding": revised,
     }

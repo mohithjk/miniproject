@@ -192,6 +192,51 @@ def mock_ai_provider(monkeypatch):
                     ],
                     "project_complete": False,
                 }
+            elif system_prompt.startswith("The team just confirmed a project pivot at node"):
+                anchor = user_payload.get("anchor_node_key") or "pivot_1"
+                existing = set(user_payload.get("existing_keys") or [])
+                next_idx = len(existing) + 1
+                result = {
+                    "nodes": [
+                        {
+                            "key": f"n{next_idx}",
+                            "title": "Implement Pivoted Architecture",
+                            "description": "Start building the updated direction after the pivot checkpoint.",
+                            "role": "backend",
+                            "done_criteria": "New pivoted foundation runs cleanly.",
+                            "path_hints": ["backend/app"],
+                            "depends_on_keys": [anchor],
+                        }
+                    ],
+                    "project_complete": False,
+                }
+            elif system_prompt.startswith("Compare the confirmed current_understanding"):
+                readme_text = (user_payload.get("readme") or "").lower()
+                shifted = "pivot" in readme_text or "change" in readme_text or "shift" in readme_text
+                result = {
+                    "change_detected": shifted,
+                    "confidence": 0.9 if shifted else 0.15,
+                    "detected_summary": (
+                        "Project README indicates a shift in product direction."
+                        if shifted
+                        else ""
+                    ),
+                    "question_for_user": (
+                        "Did the project direction change based on the latest README updates?"
+                        if shifted
+                        else ""
+                    ),
+                }
+            elif system_prompt.startswith("The team confirmed a project direction update"):
+                change_summary = user_payload.get("change_summary") or "Updated project direction"
+                completed = user_payload.get("completed_nodes") or []
+                result = {
+                    "summary": f"Updated direction: {change_summary}",
+                    "already_built": [c.get("title", "") for c in completed if c.get("title")],
+                    "remaining_goals": [f"Execute: {change_summary}"],
+                    "suggested_roles": ["backend", "frontend"],
+                    "pivot_title": "Idea Updated",
+                }
             elif system_prompt.startswith("Based on the confirmed project_understanding"):
                 existing = set(user_payload.get("existing_keys") or [])
                 completed = user_payload.get("completed_nodes") or []

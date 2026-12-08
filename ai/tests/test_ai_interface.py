@@ -279,3 +279,90 @@ async def test_generate_next_nodes_initial_single_and_incremental_validation(mon
         available_roles=["backend"],
     )
     assert done_res == {"nodes": [], "project_complete": True}
+
+
+@pytest.mark.asyncio
+async def test_detect_idea_change_validates_payload(monkeypatch):
+    install_response(
+        monkeypatch,
+        {
+            "change_detected": True,
+            "confidence": 0.88,
+            "detected_summary": "Switched from REST API to real-time WebSocket chat.",
+            "question_for_user": "Did your project pivot to a real-time WebSocket chat architecture?",
+        },
+    )
+
+    result = await ai_interface.detect_idea_change(
+        current_understanding={"summary": "REST API task tracker"},
+        readme="# Real-time WebSocket Chat",
+        recent_commits=[{"sha": "abc1234", "message": "Switch README to WebSocket chat"}],
+    )
+    assert result["change_detected"] is True
+    assert result["confidence"] == 0.88
+    assert "WebSocket" in result["detected_summary"]
+
+    # Rejects invalid confidence > 1
+    install_response(
+        monkeypatch,
+        {
+            "change_detected": False,
+            "confidence": 1.4,
+            "detected_summary": "",
+            "question_for_user": "",
+        },
+    )
+    with pytest.raises(ai_interface.AIServiceError, match="invalid idea-change check"):
+        await ai_interface.detect_idea_change({}, "", [])
+
+
+@pytest.mark.asyncio
+async def test_revise_project_understanding_and_pivot_next_node(monkeypatch):
+    install_response(
+        monkeypatch,
+        {
+            "summary": "Real-time WebSocket chat built on existing auth foundation.",
+            "already_built": ["GitHub OAuth login"],
+            "remaining_goals": ["Build WebSocket room server", "Update chat UI"],
+            "suggested_roles": ["Backend", "frontend"],
+            "pivot_title": "Pivot: WebSocket Chat",
+        },
+    )
+
+    revised = await ai_interface.revise_project_understanding(
+        previous_understanding={"summary": "REST API task tracker"},
+        change_summary="Switch to real-time WebSocket chat",
+        completed_nodes=[{"key": "n1", "title": "GitHub OAuth login"}],
+        readme="# WebSocket Chat",
+    )
+    assert revised["pivot_title"] == "Pivot: WebSocket Chat"
+    assert revised["suggested_roles"] == ["backend", "frontend"]
+
+    install_response(
+        monkeypatch,
+        {
+            "nodes": [
+                {
+                    "key": "n3",
+                    "title": "Build WebSocket Room Server",
+                    "description": "Add FastAPI WebSocket endpoint.",
+                    "role": "backend",
+                    "done_criteria": "Clients exchange messages over /ws.",
+                    "path_hints": ["backend/app/ws.py"],
+                    "depends_on_keys": ["pivot_2"],
+                }
+            ],
+            "project_complete": False,
+        },
+    )
+    next_res = await ai_interface.generate_next_nodes(
+        project_understanding=revised,
+        completed_nodes=[{"key": "n1"}, {"key": "pivot_2", "node_type": "pivot"}],
+        active_nodes=[],
+        available_roles=["backend", "frontend"],
+        latest_diff="Switch to real-time WebSocket chat",
+        max_nodes=1,
+        anchor_node_key="pivot_2",
+    )
+    assert len(next_res["nodes"]) == 1
+    assert next_res["nodes"][0]["depends_on_keys"] == ["pivot_2"]

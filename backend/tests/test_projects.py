@@ -385,3 +385,129 @@ async def test_incremental_understanding_and_tree_growth_flow(client: AsyncClien
     edges = adv2.json()["tree"]["edges"]
     first_edge = next(e for e in edges if e["to_node"] == second_node["id"])
     assert first_edge["state"] == "solid"
+
+
+@pytest.mark.asyncio
+async def test_circular_pivot_detection_and_confirmation_flow(
+    client: AsyncClient,
+    create_user,
+    test_db: AsyncSession,
+):
+    """README push/check detects pivot, dismiss clears it, confirm creates circular pivot + ready node."""
+    import hashlib
+    import hmac
+    import json as json_module
+
+    from app.services.jobs import run_worker_until_empty
+
+    _, _, headers = await create_user(github_id=1401, username="pivot_owner")
+
+    with patch("app.services.github.fetch_readme", new_callable=AsyncMock, return_value="# REST API"), \
+         patch("app.services.github.fetch_file_tree", new_callable=AsyncMock, return_value=["README.md"]), \
+         patch("app.services.github.fetch_repository_context", new_callable=AsyncMock, return_value={}), \
+         patch("app.services.github.register_webhook", new_callable=AsyncMock, return_value={"id": 1}):
+        create_res = await client.post(
+            "/projects",
+            json={"repo_owner": "pivot-org", "repo_name": "pivot-app", "owner_role": "backend"},
+            headers=headers,
+        )
+        assert create_res.status_code == 201
+        project_id = create_res.json()["id"]
+        webhook_secret = create_res.json()["webhook_secret"]
+
+    confirm_res = await client.post(
+        f"/projects/{project_id}/confirm-understanding",
+        json={"roles": ["backend", "frontend"]},
+        headers=headers,
+    )
+    first_node = confirm_res.json()["initial_node"]
+    adv1 = await client.post(f"/projects/{project_id}/nodes/{first_node['id']}/advance", headers=headers)
+    second_node = adv1.json()["new_nodes"][0]
+
+    # Simulate GitHub push webhook modifying README.md with shifted direction
+    push_payload = {
+        "ref": "refs/heads/main",
+        "repository": {
+            "name": "pivot-app",
+            "full_name": "pivot-org/pivot-app",
+            "owner": {"login": "pivot-org"},
+        },
+        "commits": [
+            {
+                "id": "abc1234567890abcdef1234567890abcdef12345",
+                "message": "Update README with pivot to WebSockets",
+                "timestamp": "2026-12-08T12:00:00Z",
+                "author": {"username": "pivot_owner"},
+                "added": [],
+                "modified": ["README.md"],
+                "removed": [],
+            }
+        ],
+    }
+    raw_body = json_module.dumps(push_payload).encode()
+    sig = "sha256=" + hmac.new(webhook_secret.encode(), raw_body, hashlib.sha256).hexdigest()
+
+    wh_res = await client.post(
+        "/webhooks/github",
+        content=raw_body,
+        headers={
+            "X-GitHub-Event": "push",
+            "X-GitHub-Delivery": "delivery-pivot-1",
+            "X-Hub-Signature-256": sig,
+            "Content-Type": "application/json",
+        },
+    )
+    assert wh_res.status_code == 200
+
+    with patch(
+        "app.services.github.fetch_readme",
+        new_callable=AsyncMock,
+        return_value="# Pivot to WebSocket Chat Platform",
+    ):
+        await run_worker_until_empty(test_db)
+
+    proj_after_wh = (await client.get(f"/projects/{project_id}", headers=headers)).json()
+    assert proj_after_wh["pending_pivot_prompt"] is not None
+    assert "shift" in proj_after_wh["pending_pivot_prompt"]["detected_summary"].lower()
+
+    # Dismissing clears pending_pivot_prompt without creating a pivot node
+    dismiss_res = await client.post(
+        f"/projects/{project_id}/confirm-pivot",
+        json={"confirmed": False},
+        headers=headers,
+    )
+    assert dismiss_res.status_code == 200
+    assert dismiss_res.json()["status"] == "dismissed"
+    proj_after_dismiss = (await client.get(f"/projects/{project_id}", headers=headers)).json()
+    assert proj_after_dismiss["pending_pivot_prompt"] is None
+
+    # Confirming pivot archives n2, creates circular pivot node from n1, and creates new ready task
+    pivot_res = await client.post(
+        f"/projects/{project_id}/confirm-pivot",
+        json={"confirmed": True, "change_summary": "Switch to real-time WebSocket chat"},
+        headers=headers,
+    )
+    assert pivot_res.status_code == 200
+    pivot_data = pivot_res.json()
+    assert pivot_data["status"] == "pivoted"
+    assert pivot_data["pivot_node"]["node_type"] == "pivot"
+    assert pivot_data["pivot_node"]["status"] == "done"
+    assert pivot_data["pivot_node"]["parent_node_id"] == first_node["id"]
+    assert pivot_data["initial_task_node"]["node_type"] == "task"
+    assert pivot_data["initial_task_node"]["status"] == "ready"
+    assert pivot_data["initial_task_node"]["parent_node_id"] == pivot_data["pivot_node"]["id"]
+
+    nodes_by_id = {n["id"]: n for n in pivot_data["tree"]["nodes"]}
+    assert nodes_by_id[first_node["id"]]["status"] == "done"
+    assert nodes_by_id[second_node["id"]]["status"] == "archived"
+
+    edges = pivot_data["tree"]["edges"]
+    to_pivot = next(e for e in edges if e["to_node"] == pivot_data["pivot_node"]["id"])
+    from_pivot = next(e for e in edges if e["from_node"] == pivot_data["pivot_node"]["id"])
+    assert to_pivot["from_node"] == first_node["id"]
+    assert to_pivot["state"] == "solid"
+    assert from_pivot["to_node"] == pivot_data["initial_task_node"]["id"]
+    assert from_pivot["state"] == "dotted"
+
+    evt_stmt = select(Event).where(Event.project_id == project_id, Event.type == "project_pivoted")
+    assert (await test_db.execute(evt_stmt)).scalar_one_or_none() is not None

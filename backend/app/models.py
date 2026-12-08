@@ -59,6 +59,7 @@ class Project(Base):
     repository_context: Mapped[Optional[dict[str, Any]]] = mapped_column(PG_JSON, nullable=True)
     project_understanding: Mapped[Optional[dict[str, Any]]] = mapped_column(PG_JSON, nullable=True)
     understanding_confirmed: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    pending_pivot_prompt: Mapped[Optional[dict[str, Any]]] = mapped_column(PG_JSON, nullable=True)
     webhook_secret: Mapped[str] = mapped_column(String(255), nullable=False)
     plan_status: Mapped[str] = mapped_column(String(50), default="draft", nullable=False)  # draft | approved
     status: Mapped[str] = mapped_column(String(50), default="active", nullable=False)  # active | completed
@@ -122,7 +123,8 @@ class Node(Base):
     role: Mapped[str] = mapped_column(String(50), nullable=False)  # frontend, backend, ai_ml, security, devops
     done_criteria: Mapped[str] = mapped_column(Text, default="", nullable=False)
     path_hints: Mapped[list[str]] = mapped_column(PG_ARRAY_STR, default=list, nullable=False)
-    status: Mapped[str] = mapped_column(String(50), default="locked", nullable=False)  # locked|ready|in_progress|done
+    node_type: Mapped[str] = mapped_column(String(32), default="task", server_default="task", nullable=False)  # task|pivot
+    status: Mapped[str] = mapped_column(String(50), default="locked", nullable=False)  # locked|ready|in_progress|done|archived
     parent_node_id: Mapped[Optional[int]] = mapped_column(ForeignKey("nodes.id", ondelete="SET NULL"), nullable=True)
     owner_id: Mapped[Optional[int]] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
     done_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)

@@ -30,6 +30,7 @@ async def _handle_push_event(db: AsyncSession, proj: Project, payload: dict[str,
         commits = [payload["head_commit"]]
 
     stored_shas: list[str] = []
+    readme_modified = False
 
     for c in commits:
         sha = c.get("id") or c.get("sha")
@@ -77,6 +78,9 @@ async def _handle_push_event(db: AsyncSession, proj: Project, payload: dict[str,
             except Exception:
                 files = []
 
+        if any(str(f).lower().endswith("readme.md") for f in files):
+            readme_modified = True
+
         new_commit = Commit(
             project_id=proj.id,
             sha=sha,
@@ -113,6 +117,16 @@ async def _handle_push_event(db: AsyncSession, proj: Project, payload: dict[str,
             attempts=0,
         )
         db.add(match_job)
+
+    if readme_modified and proj.understanding_confirmed:
+        db.add(
+            Job(
+                type="detect_pivot",
+                payload={"project_id": proj.id},
+                status="pending",
+                attempts=0,
+            )
+        )
 
     await db.commit()
 

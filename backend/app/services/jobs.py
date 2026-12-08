@@ -8,7 +8,8 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
-from app.models import Commit, Edge, Event, Job, Node, NodeCommit, Project, ProjectSummary
+from app.models import Commit, Edge, Event, Job, Node, NodeCommit, Project, ProjectSummary, User
+from app.services import github
 from app.services.notify import create_notification
 from app.services.summary import create_summary_version, get_latest_summary
 from app.services.unlock import (
@@ -469,6 +470,100 @@ async def fetch_and_lock_next_job(db: AsyncSession) -> Optional[Job]:
     return job
 
 
+async def run_idea_change_check(
+    project: Project,
+    db: AsyncSession,
+    fetch_latest_readme: bool = True,
+) -> dict[str, Any]:
+    """
+    Compare confirmed project understanding against latest README and recent commits.
+    If change_detected is true and confidence >= 0.7, store pending_pivot_prompt on Project.
+    """
+    from app.auth import decrypt_token
+
+    latest_readme = project.readme_text or ""
+    if fetch_latest_readme:
+        owner = await db.get(User, project.owner_id)
+        token = decrypt_token(owner.gh_token_enc) if owner and owner.gh_token_enc else ""
+        if token:
+            try:
+                fetched = await github.fetch_readme(token, project.repo_owner, project.repo_name)
+                if fetched is not None:
+                    latest_readme = fetched
+                    project.readme_text = fetched
+            except Exception:
+                pass
+
+    commit_rows = (
+        await db.execute(
+            select(Commit)
+            .where(Commit.project_id == project.id)
+            .order_by(Commit.committed_at.desc())
+            .limit(10)
+        )
+    ).scalars().all()
+    recent_commits = [
+        {
+            "sha": c.sha,
+            "message": c.message,
+            "files": c.files or [],
+            "author": c.author_login,
+        }
+        for c in commit_rows
+    ]
+
+    understanding = project.project_understanding or {
+        "summary": project.readme_text or f"{project.repo_owner}/{project.repo_name}",
+        "already_built": [],
+        "remaining_goals": [],
+        "suggested_roles": ["backend", "frontend"],
+    }
+    res = await ai_interface.detect_idea_change(
+        current_understanding=understanding,
+        readme=latest_readme,
+        recent_commits=recent_commits,
+    )
+
+    if res.get("change_detected") and float(res.get("confidence", 0.0)) >= 0.7:
+        project.pending_pivot_prompt = {
+            "detected_summary": res.get("detected_summary", ""),
+            "question_for_user": res.get("question_for_user")
+            or "Your repository updates look like a shift in project idea. Update the project tree?",
+            "confidence": float(res.get("confidence", 0.0)),
+        }
+        db.add(
+            Event(
+                project_id=project.id,
+                type="idea_change_detected",
+                payload=project.pending_pivot_prompt,
+            )
+        )
+
+    await db.commit()
+    await db.refresh(project)
+    return {
+        **res,
+        "pending_pivot_prompt": project.pending_pivot_prompt,
+    }
+
+
+async def process_detect_pivot_job(job: Job, db: AsyncSession) -> dict[str, Any]:
+    """Run idea-change detection for a push that modified README.md."""
+    project_id = job.payload.get("project_id")
+    project = await db.get(Project, project_id) if project_id else None
+    if not project:
+        job.status = "done"
+        job.payload = {**job.payload, "result": "project_not_found"}
+        await db.commit()
+        return {"change_detected": False}
+
+    result = await run_idea_change_check(project, db, fetch_latest_readme=True)
+    job.status = "done"
+    job.payload = {**job.payload, "result": result}
+    await db.commit()
+    return result
+
+
 async def process_single_job(job: Job, db: AsyncSession) -> dict[str, Any]:
     """Execute a single locked job based on its type and handle retries/failure."""
     try:
@@ -478,6 +573,8 @@ async def process_single_job(job: Job, db: AsyncSession) -> dict[str, Any]:
             return await process_match_job(job, db)
         elif job.type == "judge":
             return await process_judge_job(job, db)
+        elif job.type == "detect_pivot":
+            return await process_detect_pivot_job(job, db)
         else:
             raise ValueError(f"Unknown job type: {job.type}")
     except Exception as exc:

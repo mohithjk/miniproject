@@ -13,6 +13,9 @@ from app.db import get_db
 from app.models import Event, Job, Member, Node, Project, User
 from app.schemas import (
     AdvanceNodeResponse,
+    CheckIdeaChangeResponse,
+    ConfirmPivotRequest,
+    ConfirmPivotResponse,
     ConfirmUnderstandingRequest,
     ConfirmUnderstandingResponse,
     EdgeSchema,
@@ -23,8 +26,14 @@ from app.schemas import (
     UnderstandingRefineRequest,
 )
 from app.services import github
+from app.services.jobs import run_idea_change_check
 from app.services.summary import create_summary_version
-from app.services.unlock import advance_node_incremental, build_tree_response, initialize_first_node
+from app.services.unlock import (
+    advance_node_incremental,
+    build_tree_response,
+    execute_project_pivot,
+    initialize_first_node,
+)
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/projects", tags=["projects"])
@@ -432,5 +441,80 @@ async def advance_project_node(
         new_nodes=[NodeSchema.model_validate(n) for n in result["new_nodes"]],
         new_edges=[EdgeSchema.model_validate(e) for e in result["new_edges"]],
         project_complete=result["project_complete"],
+        tree=tree,
+    )
+
+
+@router.post("/{id}/check-idea-change", response_model=CheckIdeaChangeResponse)
+async def check_project_idea_change(
+    id: int,
+    project: Project = Depends(require_member),
+    db: AsyncSession = Depends(get_db),
+):
+    """Compare confirmed project understanding against latest README and commits."""
+    try:
+        result = await run_idea_change_check(project, db, fetch_latest_readme=True)
+    except Exception as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=f"Could not check for project idea change: {exc}",
+        ) from exc
+
+    return CheckIdeaChangeResponse(
+        change_detected=bool(result.get("change_detected", False)),
+        confidence=float(result.get("confidence", 0.0)),
+        detected_summary=str(result.get("detected_summary", "")),
+        question_for_user=str(result.get("question_for_user", "")),
+        pending_pivot_prompt=result.get("pending_pivot_prompt"),
+    )
+
+
+@router.post("/{id}/confirm-pivot", response_model=ConfirmPivotResponse)
+async def confirm_project_pivot(
+    id: int,
+    body: ConfirmPivotRequest,
+    project: Project = Depends(require_member),
+    db: AsyncSession = Depends(get_db),
+):
+    """
+    Confirm or dismiss a detected idea change:
+    - confirmed=false clears pending_pivot_prompt.
+    - confirmed=true archives active tasks, inserts a circular pivot node, revises
+      understanding, and creates the first new ready task branching from the pivot node.
+    """
+    if not body.confirmed:
+        project.pending_pivot_prompt = None
+        db.add(
+            Event(
+                project_id=project.id,
+                type="pivot_dismissed",
+                payload={},
+            )
+        )
+        await db.commit()
+        return ConfirmPivotResponse(status="dismissed")
+
+    pending = project.pending_pivot_prompt or {}
+    summary = (body.change_summary or pending.get("detected_summary") or "").strip()
+    if not summary:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Provide a summary of the idea change to confirm the pivot.",
+        )
+
+    try:
+        result = await execute_project_pivot(project, summary, db)
+    except Exception as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=f"Could not process project pivot: {exc}",
+        ) from exc
+
+    tree = await build_tree_response(project.id, db)
+    return ConfirmPivotResponse(
+        status="pivoted",
+        pivot_node=NodeSchema.model_validate(result["pivot_node"]),
+        initial_task_node=NodeSchema.model_validate(result["initial_task_node"]),
+        understanding=result["understanding"],
         tree=tree,
     )

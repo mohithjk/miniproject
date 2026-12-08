@@ -25,6 +25,12 @@ export type ProjectUnderstanding = {
   confirmed_roles?: Role[];
 };
 
+export type PendingPivotPrompt = {
+  detected_summary: string;
+  question_for_user: string;
+  confidence?: number;
+};
+
 // Keep the project type limited to fields the dashboard actually displays.
 export type Project = {
   id: number;
@@ -36,6 +42,7 @@ export type Project = {
   created_at: string;
   project_understanding?: ProjectUnderstanding | null;
   understanding_confirmed?: boolean;
+  pending_pivot_prompt?: PendingPivotPrompt | null;
   summary_confirmed?: boolean;
   summary_status?: "pending_confirmation" | "confirmed" | "out_of_date";
   confirmed_by?: string | null;
@@ -146,7 +153,8 @@ export type TreeNode = {
   role: Role;
   done_criteria: string;
   path_hints: string[];
-  status: "locked" | "ready" | "in_progress" | "done";
+  node_type?: "task" | "pivot" | string;
+  status: "locked" | "ready" | "in_progress" | "done" | "archived";
   parent_node_id?: number | null;
   owner_id: number | null;
   owner_username?: string | null;
@@ -192,6 +200,22 @@ export type AdvanceNodeResponse = {
   new_edges: TreeEdge[];
   project_complete: boolean;
   tree: ProjectTree;
+};
+
+export type CheckIdeaChangeResponse = {
+  change_detected: boolean;
+  confidence: number;
+  detected_summary: string;
+  question_for_user: string;
+  pending_pivot_prompt: PendingPivotPrompt | null;
+};
+
+export type ConfirmPivotResponse = {
+  status: string;
+  pivot_node?: TreeNode | null;
+  initial_task_node?: TreeNode | null;
+  understanding?: ProjectUnderstanding | null;
+  tree?: ProjectTree | null;
 };
 
 export type NodeDetail = {

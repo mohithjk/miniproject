@@ -34,6 +34,11 @@ export default function ProjectTreePage() {
   const [nextWorkLoading, setNextWorkLoading] = useState(false);
   const [confirming, setConfirming] = useState(false);
   const [assigningOwner, setAssigningOwner] = useState(false);
+  const [pivotSummary, setPivotSummary] = useState("");
+  const [pivotBusy, setPivotBusy] = useState(false);
+  const [checkingIdea, setCheckingIdea] = useState(false);
+  const [showPivotModal, setShowPivotModal] = useState(false);
+  const [pivotError, setPivotError] = useState("");
   const [error, setError] = useState("");
   const [pollError, setPollError] = useState("");
   const [ownerError, setOwnerError] = useState("");
@@ -81,8 +86,17 @@ export default function ProjectTreePage() {
     if (polling.current) return;
     polling.current = true;
     try {
-      const nextTree = await api.getProjectTree(projectId);
+      const [nextTree, nextProject] = await Promise.all([
+        api.getProjectTree(projectId),
+        useMockData ? Promise.resolve(null) : api.getProject(projectId).catch(() => null),
+      ]);
       setTree(nextTree);
+      if (nextProject) {
+        setProject(nextProject);
+        if (nextProject.pending_pivot_prompt?.detected_summary) {
+          setPivotSummary((prev) => prev || nextProject.pending_pivot_prompt?.detected_summary || "");
+        }
+      }
       setPollError("");
       if (includeDetail && selectedNodeId.current !== null) {
         const nextDetail = await api.getNodeDetail(selectedNodeId.current);
@@ -130,6 +144,9 @@ export default function ProjectTreePage() {
           return;
         }
         setProject(projectDetails);
+        if (projectDetails.pending_pivot_prompt?.detected_summary) {
+          setPivotSummary(projectDetails.pending_pivot_prompt.detected_summary);
+        }
         setTree(projectTree);
         setMembers(projectMembers);
         setError("");
@@ -290,6 +307,67 @@ export default function ProjectTreePage() {
     }
   }
 
+  async function handleConfirmPivot(confirmed: boolean, summaryText?: string) {
+    setPivotBusy(true);
+    setPivotError("");
+    try {
+      const res = await api.confirmPivot(projectId, {
+        confirmed,
+        change_summary: confirmed ? (summaryText ?? pivotSummary).trim() : undefined,
+      });
+      if (res.tree) {
+        setTree(res.tree);
+      }
+      setProject((prev) =>
+        prev
+          ? {
+              ...prev,
+              pending_pivot_prompt: null,
+              project_understanding: res.understanding ?? prev.project_understanding,
+            }
+          : prev,
+      );
+      setShowPivotModal(false);
+      if (confirmed) {
+        setPivotSummary("");
+        setNextWorkLoading(true);
+        void api.getNextWork(projectId)
+          .then(setNextWork)
+          .catch(() => setNextWork(null))
+          .finally(() => setNextWorkLoading(false));
+      }
+    } catch (requestError: unknown) {
+      if (!handleAuthError(requestError)) {
+        setPivotError(requestError instanceof Error ? requestError.message : "Could not update project idea.");
+      }
+    } finally {
+      setPivotBusy(false);
+    }
+  }
+
+  async function handleCheckIdeaChange() {
+    setCheckingIdea(true);
+    setPivotError("");
+    try {
+      const res = await api.checkIdeaChange(projectId);
+      if (res.detected_summary) {
+        setPivotSummary(res.detected_summary);
+      }
+      if (res.pending_pivot_prompt) {
+        setProject((prev) => (prev ? { ...prev, pending_pivot_prompt: res.pending_pivot_prompt } : prev));
+        setShowPivotModal(false);
+      } else if (!res.change_detected) {
+        setPivotError("No automatic README shift was detected, or type your new idea below.");
+      }
+    } catch (requestError: unknown) {
+      if (!handleAuthError(requestError)) {
+        setPivotError(requestError instanceof Error ? requestError.message : "Could not check repository README.");
+      }
+    } finally {
+      setCheckingIdea(false);
+    }
+  }
+
   const isUserMentor = getCurrentUser()?.role === "mentor";
   const canAssignOwner = Boolean(!isUserMentor && !demoMode && user && project);
 
@@ -352,6 +430,21 @@ export default function ProjectTreePage() {
                 <p>Each branch is a piece of work. Finish a step and the next teammate can begin.</p>
               </div>
               <div className="tree-heading-actions">
+                {!isUserMentor && !useMockData && (
+                  <button
+                    aria-label="Update project idea"
+                    className="update-idea-button"
+                    onClick={() => {
+                      setPivotError("");
+                      setPivotSummary(project.pending_pivot_prompt?.detected_summary ?? "");
+                      setShowPivotModal(true);
+                    }}
+                    type="button"
+                  >
+                    <GitBranch aria-hidden="true" size={15} />
+                    <span>Update Idea</span>
+                  </button>
+                )}
                 <button
                   aria-label="Play demo simulation"
                   className="demo-toggle-button"
@@ -390,6 +483,49 @@ export default function ProjectTreePage() {
                 }}
                 projectId={projectId}
               />
+            )}
+
+            {project.pending_pivot_prompt && !isUserMentor && (
+              <section aria-label="Detected project idea change" className="pivot-banner" role="region">
+                <div className="pivot-banner-copy">
+                  <p className="eyebrow">Idea shift detected</p>
+                  <h2>{project.pending_pivot_prompt.question_for_user}</h2>
+                  <p>{project.pending_pivot_prompt.detected_summary}</p>
+                </div>
+                <div className="pivot-banner-form">
+                  <label className="sr-only" htmlFor="pivot-banner-summary">
+                    Edit pivot summary
+                  </label>
+                  <input
+                    id="pivot-banner-summary"
+                    onChange={(event) => setPivotSummary(event.target.value)}
+                    placeholder="Describe the updated project direction..."
+                    type="text"
+                    value={pivotSummary}
+                  />
+                  <div className="pivot-banner-actions">
+                    <button
+                      className="primary-button"
+                      disabled={pivotBusy || !pivotSummary.trim()}
+                      onClick={() => void handleConfirmPivot(true)}
+                      type="button"
+                    >
+                      {pivotBusy ? "Updating tree..." : "Yes, Update Idea"}
+                    </button>
+                    <button
+                      className="secondary-button"
+                      disabled={pivotBusy}
+                      onClick={() => void handleConfirmPivot(false)}
+                      type="button"
+                    >
+                      No, Keep Current Plan
+                    </button>
+                  </div>
+                  {pivotError && (
+                    <p className="error-message" role="alert">{pivotError}</p>
+                  )}
+                </div>
+              </section>
             )}
 
             <div className="tree-progress-card">
@@ -468,13 +604,30 @@ export default function ProjectTreePage() {
                     <div className="detail-body">
                       <span className={`detail-status detail-status-${detail.status}`}>{detail.status.replace("_", " ")}</span>
                       <section>
-                        <h3>Description</h3>
+                        <h3>{detail.node.node_type === "pivot" ? "Pivot summary" : "Description"}</h3>
                         <p>{detail.node.description || "No description provided."}</p>
                       </section>
-                      <section>
-                        <h3>Done criteria</h3>
-                        <p>{detail.done_criteria || "No done criteria provided."}</p>
-                      </section>
+                      {detail.node.node_type === "pivot" ? (
+                        <>
+                          {detail.node.done_at && (
+                            <section>
+                              <h3>Pivot timestamp</h3>
+                              <p>{new Date(detail.node.done_at).toLocaleString()}</p>
+                            </section>
+                          )}
+                          {project.project_understanding && (
+                            <section>
+                              <h3>Updated project understanding</h3>
+                              <p>{project.project_understanding.summary}</p>
+                            </section>
+                          )}
+                        </>
+                      ) : (
+                        <section>
+                          <h3>Done criteria</h3>
+                          <p>{detail.done_criteria || "No done criteria provided."}</p>
+                        </section>
+                      )}
                       <section>
                         <h3>Owner</h3>
                         {canAssignOwner ? (
@@ -562,6 +715,71 @@ export default function ProjectTreePage() {
                     <p className="error-message" role="alert">{pollError || "Could not load work item details."}</p>
                   )}
                 </aside>
+              </>
+            )}
+            {showPivotModal && !isUserMentor && (
+              <>
+                <button
+                  aria-label="Close update idea modal"
+                  className="pivot-modal-backdrop"
+                  onClick={() => setShowPivotModal(false)}
+                  type="button"
+                />
+                <section
+                  aria-label="Update project idea"
+                  aria-modal="true"
+                  className="pivot-modal"
+                  role="dialog"
+                >
+                  <header className="detail-header">
+                    <div>
+                      <p className="eyebrow">Pivot checkpoint</p>
+                      <h2>Update project idea</h2>
+                    </div>
+                    <button
+                      aria-label="Close modal"
+                      className="icon-button"
+                      onClick={() => setShowPivotModal(false)}
+                      type="button"
+                    >
+                      <X aria-hidden="true" size={19} />
+                    </button>
+                  </header>
+                  <p className="understanding-hint">
+                    Completed tasks stay preserved. Active unfinished tasks will be archived, a circular pivot checkpoint will be added, and the AI will generate the first new step.
+                  </p>
+                  <div className="understanding-feedback">
+                    <label htmlFor="manual-pivot-summary">What changed in your project idea?</label>
+                    <textarea
+                      id="manual-pivot-summary"
+                      onChange={(event) => setPivotSummary(event.target.value)}
+                      placeholder="Example: Pivoting from REST API to real-time WebSocket chat with Redis pub/sub..."
+                      rows={3}
+                      value={pivotSummary}
+                    />
+                  </div>
+                  {pivotError && (
+                    <p className="error-message" role="alert">{pivotError}</p>
+                  )}
+                  <footer className="pivot-modal-actions">
+                    <button
+                      className="secondary-button"
+                      disabled={checkingIdea || pivotBusy}
+                      onClick={() => void handleCheckIdeaChange()}
+                      type="button"
+                    >
+                      {checkingIdea ? "Checking README..." : "Detect from README"}
+                    </button>
+                    <button
+                      className="primary-button"
+                      disabled={pivotBusy || !pivotSummary.trim()}
+                      onClick={() => void handleConfirmPivot(true)}
+                      type="button"
+                    >
+                      {pivotBusy ? "Updating tree..." : "Yes, Update Idea"}
+                    </button>
+                  </footer>
+                </section>
               </>
             )}
           </>
