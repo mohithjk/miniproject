@@ -1,3 +1,4 @@
+import { isSafeInternalRedirect } from "@/lib/safety";
 import { getAccessToken } from "@/lib/session";
 import {
   acceptMockInvite,
@@ -20,6 +21,7 @@ import {
   mockUser,
   regenerateMockSummary,
   removeMockMember,
+  resendMockInvite,
   revokeMockInvite,
   saveMockPlan,
   updateMockSummary,
@@ -30,8 +32,8 @@ import type {
   ConfirmUnderstandingResponse,
   InviteType,
   Member,
-  NodeDetail,
   NextWorkRecommendation,
+  NodeDetail,
   NotificationItem,
   Plan,
   Project,
@@ -52,7 +54,7 @@ export class ApiError extends Error {
   }
 }
 
-// Set NEXT_PUBLIC_USE_MOCK=true only for the in-browser demo data.
+// Set NEXT_PUBLIC_USE_MOCK=false to use the real API for Phase 1 dashboard data.
 export const useMockData = process.env.NEXT_PUBLIC_USE_MOCK === "true";
 
 function apiBaseUrl() {
@@ -98,15 +100,18 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
 }
 
 export const api = {
-  githubLoginUrl(role?: string, state?: string) {
-    const query = new URLSearchParams();
-    if (role) query.set("role", role);
-    if (state) query.set("state", state);
-    return `${apiBaseUrl()}/auth/github/login?${query.toString()}`;
+  githubLoginUrl(role?: string, redirect?: string) {
+    const params = new URLSearchParams();
+    if (role) params.set("role", role);
+    if (isSafeInternalRedirect(redirect)) params.set("redirect", redirect.trim());
+    const query = params.toString();
+    return `${apiBaseUrl()}/auth/github/login${query ? `?${query}` : ""}`;
   },
 
-  exchangeGithubCode(code: string) {
-    return request<AuthResponse>(`/auth/github/callback?code=${encodeURIComponent(code)}`);
+  exchangeGithubCode(code: string, state?: string | null) {
+    const params = new URLSearchParams({ code });
+    if (state) params.set("state", state);
+    return request<AuthResponse>(`/auth/github/callback?${params.toString()}`);
   },
 
   getProjects() {
@@ -384,6 +389,16 @@ export const api = {
     });
   },
 
+  updateNodeOwner(nodeId: number, ownerId: number | null) {
+    if (useMockData) {
+      return Promise.resolve({ status: "ok", node_id: nodeId, owner_id: ownerId });
+    }
+    return request<{ status: string; node_id: number; owner_id: number | null }>(`/nodes/${nodeId}/owner`, {
+      method: "PATCH",
+      body: JSON.stringify({ owner_id: ownerId }),
+    });
+  },
+
   getNotifications() {
     if (useMockData) return Promise.resolve(mockNotifications);
     return request<NotificationItem[]>("/notifications");
@@ -469,13 +484,17 @@ export const api = {
     }
     return request<ProjectInvite>(`/projects/${projectId}/invites`, {
       method: "POST",
-      body: JSON.stringify({
-        type: params.type,
-        github_username: params.githubUsername,
-        role: params.role,
-        expires_in: params.expiresIn,
-        max_uses: params.maxUses,
-      }),
+      body: JSON.stringify(params),
+    });
+  },
+
+  async resendInvite(id: number) {
+    if (useMockData) {
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      return resendMockInvite(id);
+    }
+    return request<ProjectInvite>(`/invites/${id}/resend`, {
+      method: "POST",
     });
   },
 
@@ -518,8 +537,11 @@ export const api = {
       await new Promise((resolve) => setTimeout(resolve, 250));
       return removeMockMember(projectId, userId);
     }
-    return request<{ success: boolean }>(`/projects/${projectId}/members/${userId}`, {
-      method: "DELETE",
-    });
+    return request<{ success: boolean; status?: string; user_id?: number; project_id?: number }>(
+      `/projects/${projectId}/members/${userId}`,
+      {
+        method: "DELETE",
+      },
+    );
   },
 };

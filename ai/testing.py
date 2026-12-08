@@ -1,8 +1,101 @@
 import json as json_module
+import re
 
+import httpx
 import pytest
 
 from ai.config import settings
+
+
+def _plan_from_summary(summary: dict, file_tree: list[str]) -> dict:
+    """Build a realistic offline plan from a confirmed README summary for tests."""
+    project_name = (summary.get("project_name") or "Project").strip()
+    features = [str(f).strip() for f in (summary.get("features") or []) if str(f).strip()]
+    tech_stack = summary.get("tech_stack") or {}
+    databases = list(tech_stack.get("databases") or [])
+    frameworks = list(tech_stack.get("frameworks") or [])
+    languages = list(tech_stack.get("languages") or [])
+    tools = list(tech_stack.get("tools") or [])
+
+    nodes: list[dict] = []
+
+    def add(title: str, desc: str, role: str, done: str, hints: list[str], deps: list[str]) -> str:
+        key = f"n{len(nodes) + 1}"
+        nodes.append(
+            {
+                "key": key,
+                "title": title,
+                "description": desc,
+                "role": role,
+                "done_criteria": done,
+                "path_hints": hints or ["src/"],
+                "depends_on": list(dict.fromkeys(deps)),
+            }
+        )
+        return key
+
+    be_label = ", ".join([*frameworks[:2], *languages[:2]]) or "application"
+    n1 = add(
+        f"Project Setup & {be_label} Foundation",
+        f"Initialize {project_name} project structure and {be_label} server.",
+        "backend",
+        f"Base {be_label} server starts cleanly.",
+        file_tree[:2] or ["server.js", "package.json"],
+        [],
+    )
+    base_dep = n1
+    if databases:
+        db_label = ", ".join(databases[:2])
+        base_dep = add(
+            f"{db_label} Database Schema & Connection",
+            f"Create {db_label} schema and connection layer for {project_name}.",
+            "backend",
+            f"{db_label} connection and tables verified.",
+            ["db/schema.sql", "src/models/"],
+            [n1],
+        )
+
+    auth_keys: list[str] = []
+    crud_keys: list[str] = []
+    domain_keys: list[str] = []
+    ui_keys: list[str] = []
+    reminder_keys: list[str] = []
+
+    for feat in features[:25]:
+        low = feat.lower()
+        clean = feat.rstrip(".")
+        if re.search(r"\b(auth|login|register|registration|password|session)\b", low):
+            auth_keys.append(
+                add(clean, f"Implement {clean}.", "security", f"{clean} verified.", ["src/auth/"], [base_dep])
+            )
+        elif re.search(r"\b(dashboard|visualiz|ui|interface|view)\b", low):
+            ui_keys.append(
+                add(clean, f"Build {clean}.", "frontend", f"{clean} renders live data.", ["public/"], auth_keys[:1] or [base_dep])
+            )
+        elif re.search(r"\b(reminder|notif|alert)\b", low):
+            reminder_keys.append(
+                add(clean, f"Build {clean}.", "backend", f"{clean} triggers on schedule.", ["src/reminders/"], domain_keys[:1] or crud_keys[:1] or [base_dep])
+            )
+        elif re.search(r"\b(create|edit|delete|crud)\b", low):
+            crud_keys.append(
+                add(clean, f"Implement {clean}.", "backend", f"{clean} endpoints work.", ["src/routes/"], auth_keys[:1] or [base_dep])
+            )
+        else:
+            domain_keys.append(
+                add(clean, f"Implement {clean}.", "backend", f"{clean} persisted.", ["src/routes/"], crud_keys[:1] or [base_dep])
+            )
+
+    leaf_deps = ui_keys[-1:] or reminder_keys[-1:] or domain_keys[-1:] or [base_dep]
+    ops_note = f" using {', '.join(tools[:3])}" if tools else ""
+    add(
+        "Integration Testing & Delivery",
+        f"Verify end-to-end flows for {project_name}{ops_note}.",
+        "devops",
+        "End-to-end tests pass.",
+        ["tests/"],
+        leaf_deps,
+    )
+    return {"nodes": nodes[:40]}
 
 
 @pytest.fixture(autouse=True)
@@ -60,11 +153,18 @@ def mock_ai_provider(monkeypatch):
         async def __aexit__(self, *args):
             return False
 
+        async def get(self, url, *args, **kwargs):
+            raise httpx.ConnectError(f"Offline test client blocked GET {url}")
+
         async def post(self, url, headers, json):
             system_prompt = json["messages"][0]["content"]
             user_payload = json_module.loads(json["messages"][1]["content"])
             if system_prompt.startswith("Create a useful project implementation plan") or system_prompt.startswith("Create a practical implementation plan"):
-                result = plan
+                summary = user_payload.get("summary")
+                if isinstance(summary, dict) and len(summary.get("features") or []) >= 2:
+                    result = _plan_from_summary(summary, user_payload.get("file_tree") or [])
+                else:
+                    result = plan
             elif system_prompt.startswith("Analyze the repository evidence"):
                 feedback = (user_payload.get("user_feedback") or "").strip()
                 result = {

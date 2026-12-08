@@ -57,6 +57,15 @@ class Project(Base):
     webhook_secret: Mapped[str] = mapped_column(String(255), nullable=False)
     plan_status: Mapped[str] = mapped_column(String(50), default="draft", nullable=False)  # draft | approved
     status: Mapped[str] = mapped_column(String(50), default="active", nullable=False)  # active | completed
+    summary_confirmed: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false", nullable=False)
+    summary_status: Mapped[str] = mapped_column(
+        String(50),
+        default="pending_confirmation",
+        server_default="pending_confirmation",
+        nullable=False,
+    )  # pending_confirmation | confirmed | out_of_date
+    confirmed_by: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    confirmed_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
 
     __table_args__ = (
@@ -72,6 +81,7 @@ class Project(Base):
     events: Mapped[list["Event"]] = relationship("Event", back_populates="project", cascade="all, delete-orphan")
     share_links: Mapped[list["ShareLink"]] = relationship("ShareLink", back_populates="project", cascade="all, delete-orphan")
     notifications: Mapped[list["Notification"]] = relationship("Notification", back_populates="project", cascade="all, delete-orphan")
+    summaries: Mapped[list["ProjectSummary"]] = relationship("ProjectSummary", back_populates="project", cascade="all, delete-orphan")
 
 
 class Member(Base):
@@ -270,21 +280,65 @@ class ShareLink(Base):
     project: Mapped["Project"] = relationship("Project", back_populates="share_links")
 
 
-class ProjectInvite(Base):
-    """A single-user or multi-use invitation to a project."""
+class Invite(Base):
+    """Invitation to join a project as a teammate or mentor."""
 
-    __tablename__ = "project_invites"
+    __tablename__ = "invites"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
-    project_id: Mapped[int] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), nullable=False)
-    invited_by_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
-    type: Mapped[str] = mapped_column(String(20), nullable=False)  # username | link | mentor
+    project_id: Mapped[int] = mapped_column(
+        ForeignKey("projects.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    invited_by_id: Mapped[int] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    type: Mapped[str] = mapped_column(String(50), nullable=False)
     github_username: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
     role: Mapped[Optional[str]] = mapped_column(String(50), nullable=True)
-    token: Mapped[str] = mapped_column(String(128), unique=True, nullable=False, index=True)
-    status: Mapped[str] = mapped_column(String(20), default="pending", nullable=False)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+    token: Mapped[str] = mapped_column(String(128), unique=True, index=True, nullable=False)
+    status: Mapped[str] = mapped_column(String(50), default="pending", nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+        nullable=False,
+    )
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     max_uses: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
     uses_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     last_sent_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class ProjectSummary(Base):
+    """Versioned AI-generated and user-editable README summary for a project."""
+
+    __tablename__ = "project_summaries"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    project_id: Mapped[int] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), index=True, nullable=False)
+    version: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
+    project_name: Mapped[str] = mapped_column(String(255), nullable=False)
+    purpose: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    problem_solved: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    features: Mapped[list[str]] = mapped_column(PG_JSON, default=list, nullable=False)
+    tech_stack: Mapped[dict[str, list[str]]] = mapped_column(PG_JSON, default=dict, nullable=False)
+    work_by_role: Mapped[dict[str, list[str]]] = mapped_column(PG_JSON, default=dict, nullable=False)
+    uncertain_items: Mapped[list[dict[str, Any]]] = mapped_column(PG_JSON, default=list, nullable=False)
+    confidence: Mapped[str] = mapped_column(String(20), default="medium", nullable=False)
+    confidence_reason: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    readme_raw: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    readme_last_updated: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    is_truncated: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    is_empty: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    detected_language: Mapped[Optional[str]] = mapped_column(String(100), default="English", nullable=True)
+    edited_by_user: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    edited_sections: Mapped[dict[str, bool]] = mapped_column(PG_JSON, default=dict, nullable=False)
+    notes: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+
+    __table_args__ = (
+        UniqueConstraint("project_id", "version", name="uq_project_summaries_project_version"),
+    )
+
+    project: Mapped["Project"] = relationship("Project", back_populates="summaries")

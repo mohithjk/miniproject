@@ -32,6 +32,8 @@ class TokenResponse(BaseModel):
     access_token: str
     token_type: str = "bearer"
     user: UserResponse
+    redirect_to: Optional[str] = None
+    role: Optional[str] = None
 
 
 # Member Schemas
@@ -53,6 +55,72 @@ class MemberResponse(BaseModel):
 
     model_config = ConfigDict(from_attributes=True)
 
+# Invitation Schemas
+class InviteTypeEnum(str, Enum):
+    username = "username"
+    link = "link"
+    mentor = "mentor"
+
+
+class InviteCreate(BaseModel):
+    type: InviteTypeEnum
+    github_username: Optional[str] = Field(
+        default=None,
+        alias="githubUsername",
+    )
+    role: Optional[RoleEnum] = None
+    expires_in: str = Field(default="7d", alias="expiresIn")
+    max_uses: Optional[int] = Field(default=5, alias="maxUses")
+
+    model_config = ConfigDict(populate_by_name=True)
+
+
+class InviteResponse(BaseModel):
+    id: int
+    project_id: int
+    type: str
+    github_username: Optional[str] = None
+    role: Optional[str] = None
+    token: str
+    status: str
+    created_at: datetime
+    expires_at: datetime
+    max_uses: Optional[int] = None
+    uses_count: int = 0
+    invited_by_username: str
+    avatar_url: Optional[str] = None
+    last_sent_at: Optional[datetime] = None
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+class InviteProjectInfo(BaseModel):
+    id: int
+    owner_id: int
+    repo_owner: str
+    repo_name: str
+    plan_status: str
+    status: str
+    created_at: datetime
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+class InviteDetailResponse(BaseModel):
+    invite: InviteResponse
+    project: InviteProjectInfo
+    invited_by: str
+
+
+class InviteAcceptRequest(BaseModel):
+    role: Optional[RoleEnum] = None
+
+
+class InviteAcceptResponse(BaseModel):
+    project: InviteProjectInfo
+    member: MemberResponse
+    is_mentor: bool = False
+
 
 class NodeOwnerUpdate(BaseModel):
     owner_id: Optional[int] = None
@@ -73,12 +141,96 @@ class ProjectResponse(BaseModel):
     readme_text: Optional[str] = None
     project_understanding: Optional[dict[str, Any]] = None
     understanding_confirmed: bool = False
-    webhook_secret: str
     plan_status: str
     status: str
+    summary_confirmed: bool = False
+    summary_status: str = "pending_confirmation"
+    confirmed_by: Optional[str] = None
+    confirmed_at: Optional[datetime] = None
     created_at: datetime
 
     model_config = ConfigDict(from_attributes=True)
+
+
+class ProjectOwnerResponse(ProjectResponse):
+    webhook_secret: str
+
+
+# README Summary Schemas
+class TechStackSchema(BaseModel):
+    languages: list[str] = Field(default_factory=list)
+    frameworks: list[str] = Field(default_factory=list)
+    tools: list[str] = Field(default_factory=list)
+    databases: list[str] = Field(default_factory=list)
+
+
+class RoleWorkItemsSchema(BaseModel):
+    frontend: list[str] = Field(default_factory=list)
+    backend: list[str] = Field(default_factory=list)
+    ai_ml: list[str] = Field(default_factory=list)
+    security: list[str] = Field(default_factory=list)
+    devops: list[str] = Field(default_factory=list)
+
+
+class UncertainItemSchema(BaseModel):
+    id: str
+    question: str
+    assumption: str
+    user_answer: Optional[str] = None
+
+
+class ReadmeSummaryResponse(BaseModel):
+    id: int
+    project_id: int
+    version: int
+    project_name: str
+    purpose: str
+    problem_solved: str
+    features: list[str] = Field(default_factory=list)
+    tech_stack: TechStackSchema
+    work_by_role: RoleWorkItemsSchema
+    uncertain_items: list[UncertainItemSchema] = Field(default_factory=list)
+    confidence: str
+    confidence_reason: str
+    readme_raw: Optional[str] = None
+    readme_last_updated: Optional[str] = None
+    is_truncated: bool = False
+    is_empty: bool = False
+    detected_language: Optional[str] = "English"
+    edited_by_user: bool = False
+    edited_sections: dict[str, bool] = Field(default_factory=dict)
+    created_at: datetime
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+class SummaryUpdateRequest(BaseModel):
+    project_name: Optional[str] = None
+    purpose: Optional[str] = None
+    problem_solved: Optional[str] = None
+    features: Optional[list[str]] = None
+    tech_stack: Optional[TechStackSchema] = None
+    work_by_role: Optional[RoleWorkItemsSchema] = None
+    uncertain_items: Optional[list[UncertainItemSchema]] = None
+    edited_sections: Optional[dict[str, bool]] = None
+
+
+class SummaryRegenerateRequest(BaseModel):
+    notes: str = Field(default="")
+
+
+class SummaryConfirmResponse(BaseModel):
+    project_id: int
+    summary_status: str
+    confirmed_by: str
+    confirmed_at: datetime
+
+
+class SummaryVersionResponse(BaseModel):
+    version: int
+    created_at: datetime
+    summary: ReadmeSummaryResponse
+    notes: Optional[str] = None
 
 
 # Plan Schemas
@@ -290,10 +442,6 @@ class InviteDetailsResponse(BaseModel):
     invite: ProjectInviteResponse
     project: InviteProjectResponse
     invited_by: str
-
-
-class InviteAcceptRequest(BaseModel):
-    role: Optional[RoleEnum] = None
 
 
 class ViewerProjectInfo(BaseModel):

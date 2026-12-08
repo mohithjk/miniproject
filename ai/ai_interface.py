@@ -217,8 +217,16 @@ async def generate_plan(
     readme: str,
     file_tree: list[str],
     repository_context: Optional[dict[str, Any]] = None,
+    summary: Optional[dict[str, Any]] = None,
 ) -> dict[str, Any]:
     """Generate and validate a repository-aware dependency plan."""
+    payload: dict[str, Any] = {
+        "readme": readme,
+        "file_tree": file_tree,
+        "repository_context": repository_context or {},
+    }
+    if summary:
+        payload["summary"] = summary
     plan_data = await _request_json(
         "Create a practical implementation plan from repository evidence. "
         "Use the README to understand the product, the file tree to identify the stack, and source "
@@ -229,11 +237,7 @@ async def generate_plan(
         "only), and depends_on (existing node keys). Divide work for a team, prefer the smallest useful "
         "milestones, and order work from foundations to integrations and quality. No duplicate keys, "
         "unknown dependencies, self-dependencies, or cycles.",
-        {
-            "readme": readme,
-            "file_tree": file_tree,
-            "repository_context": repository_context or {},
-        },
+        payload,
     )
     try:
         plan = PlanSchema.model_validate(plan_data)

@@ -206,6 +206,14 @@ export function DemoController({
 
   const postedNotifications = useRef<Set<number>>(new Set());
   const timerRef = useRef<number | null>(null);
+  const elapsedRef = useRef<number>(0);
+  const onUpdateTreeRef = useRef(onUpdateTree);
+  const onSelectNodeRef = useRef(onSelectNode);
+
+  useEffect(() => {
+    onUpdateTreeRef.current = onUpdateTree;
+    onSelectNodeRef.current = onSelectNode;
+  }, [onSelectNode, onUpdateTree]);
 
   // Apply the current step to the tree and panel
   const applyStep = useCallback((step: number) => {
@@ -213,7 +221,7 @@ export function DemoController({
     const doneCount = state.nodes.filter((n) => n.status === "done").length;
     const totalCount = state.nodes.length;
 
-    onUpdateTree({
+    onUpdateTreeRef.current({
       project_id: projectId,
       nodes: state.nodes,
       edges: state.edges,
@@ -226,7 +234,7 @@ export function DemoController({
     });
 
     const activeNode = state.nodes.find((n) => n.id === state.activeNodeId) ?? state.nodes[0];
-    onSelectNode(activeNode, state.detail);
+    onSelectNodeRef.current(activeNode, state.detail);
 
     // Push notification once per step
     if (state.notificationMessage && !postedNotifications.current.has(step)) {
@@ -241,11 +249,12 @@ export function DemoController({
         created_at: new Date().toISOString(),
       });
     }
-  }, [onSelectNode, onUpdateTree, projectId]);
+  }, [projectId]);
 
   // Restart the demo from step 0
   const restart = useCallback(() => {
     postedNotifications.current.clear();
+    elapsedRef.current = 0;
     setStepIndex(0);
     setElapsedInStep(0);
     setIsPlaying(true);
@@ -257,45 +266,46 @@ export function DemoController({
     if (isActive) {
       restart();
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isActive]);
+  }, [isActive, restart]);
 
   // Simulation tick loop
   useEffect(() => {
     if (!isActive || !isPlaying) {
-      if (timerRef.current) clearInterval(timerRef.current);
+      if (timerRef.current) {
+        clearInterval(timerRef.current);
+        timerRef.current = null;
+      }
       return;
     }
 
     const TICK_INTERVAL_MS = 250;
 
     timerRef.current = window.setInterval(() => {
-      setElapsedInStep((prevElapsed) => {
-        const nextElapsed = prevElapsed + TICK_INTERVAL_MS * speed;
-        const currentStepTarget = STEP_DURATIONS_MS[stepIndex];
+      const nextElapsed = elapsedRef.current + TICK_INTERVAL_MS * speed;
+      const currentStepTarget = STEP_DURATIONS_MS[stepIndex];
 
-        if (nextElapsed >= currentStepTarget) {
-          // Advance to next step if available
-          setStepIndex((currentStep) => {
-            const nextStep = currentStep + 1;
-            if (nextStep < STEP_DURATIONS_MS.length) {
-              applyStep(nextStep);
-              return nextStep;
-            } else {
-              // Reached the end: pause at 100%
-              setIsPlaying(false);
-              return currentStep;
-            }
-          });
-          return 0;
+      if (nextElapsed >= currentStepTarget) {
+        elapsedRef.current = 0;
+        setElapsedInStep(0);
+        const nextStep = stepIndex + 1;
+        if (nextStep < STEP_DURATIONS_MS.length) {
+          setStepIndex(nextStep);
+          applyStep(nextStep);
+        } else {
+          // Reached the end: pause at 100%
+          setIsPlaying(false);
         }
-
-        return nextElapsed;
-      });
+      } else {
+        elapsedRef.current = nextElapsed;
+        setElapsedInStep(nextElapsed);
+      }
     }, TICK_INTERVAL_MS);
 
     return () => {
-      if (timerRef.current) clearInterval(timerRef.current);
+      if (timerRef.current) {
+        clearInterval(timerRef.current);
+        timerRef.current = null;
+      }
     };
   }, [applyStep, isActive, isPlaying, speed, stepIndex]);
 

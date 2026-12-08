@@ -9,7 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth import require_member
 from app.db import get_db
-from app.models import Edge, Event, Node, Project, ProjectInvite, ShareLink
+from app.models import Edge, Event, Invite, Node, Project, ShareLink
 from app.rate_limiter import RateLimiter
 from app.schemas import (
     EdgeSchema,
@@ -81,14 +81,15 @@ async def revoke_share_link(
                 detail=f"Share link with token '{token}' not found",
             )
         link.revoked = True
-        mentor_invite = await db.scalar(
-            select(ProjectInvite).where(
-                ProjectInvite.project_id == project.id,
-                ProjectInvite.token == token,
-                ProjectInvite.type == "mentor",
+        mentor_res = await db.execute(
+            select(Invite).where(
+                Invite.project_id == project.id,
+                Invite.token == token,
+                Invite.type == "mentor",
+                Invite.status == "pending",
             )
         )
-        if mentor_invite:
+        for mentor_invite in mentor_res.scalars().all():
             mentor_invite.status = "revoked"
     else:
         stmt = select(ShareLink).where(
@@ -98,17 +99,15 @@ async def revoke_share_link(
         links = (await db.execute(stmt)).scalars().all()
         for link in links:
             link.revoked = True
-        mentor_invites = (
-            await db.execute(
-                select(ProjectInvite).where(
-                    ProjectInvite.project_id == project.id,
-                    ProjectInvite.type == "mentor",
-                    ProjectInvite.status == "pending",
-                )
+        mentor_res = await db.execute(
+            select(Invite).where(
+                Invite.project_id == project.id,
+                Invite.type == "mentor",
+                Invite.status == "pending",
             )
-        ).scalars().all()
-        for invite in mentor_invites:
-            invite.status = "revoked"
+        )
+        for mentor_invite in mentor_res.scalars().all():
+            mentor_invite.status = "revoked"
 
     db.add(
         Event(
@@ -142,22 +141,26 @@ async def view_shared_tree(
             detail="Viewer link is invalid or has been revoked",
         )
 
-    mentor_invite = await db.scalar(
-        select(ProjectInvite).where(ProjectInvite.token == token, ProjectInvite.type == "mentor")
+    # Keep mentor invite expiry/revocation enforced on direct /view/{token} visits
+    mentor_stmt = select(Invite).where(
+        Invite.token == token,
+        Invite.type == "mentor",
     )
-    mentor_expires_at = None
+    mentor_invite = (await db.execute(mentor_stmt)).scalar_one_or_none()
     if mentor_invite:
-        mentor_expires_at = mentor_invite.expires_at
-        if mentor_expires_at.tzinfo is None:
-            mentor_expires_at = mentor_expires_at.replace(tzinfo=timezone.utc)
-    if mentor_invite and (
-        mentor_invite.status != "pending"
-        or (mentor_expires_at and mentor_expires_at <= datetime.now(timezone.utc))
-    ):
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Viewer link is invalid, expired, or has been revoked",
-        )
+        expires_at = mentor_invite.expires_at
+        if expires_at.tzinfo is None:
+            expires_at = expires_at.replace(tzinfo=timezone.utc)
+        is_expired = expires_at <= datetime.now(timezone.utc)
+        if mentor_invite.status != "pending" or is_expired:
+            if mentor_invite.status == "pending" and is_expired:
+                mentor_invite.status = "expired"
+            share_link.revoked = True
+            await db.commit()
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Viewer link is invalid or has been revoked",
+            )
 
     # 2. Fetch project
     project = await db.get(Project, share_link.project_id)

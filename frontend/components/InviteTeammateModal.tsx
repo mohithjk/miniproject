@@ -10,6 +10,7 @@ type InviteTeammateModalProps = {
   isOpen: boolean;
   onClose: () => void;
   onInviteSent: (invite: ProjectInvite) => void;
+  onInviteRevoked?: (inviteId: number) => void;
   existingMembers: Member[];
   existingInvites: ProjectInvite[];
 };
@@ -21,6 +22,7 @@ export function InviteTeammateModal({
   isOpen,
   onClose,
   onInviteSent,
+  onInviteRevoked,
   existingMembers,
   existingInvites,
 }: InviteTeammateModalProps) {
@@ -38,11 +40,14 @@ export function InviteTeammateModal({
   const [linkExpiry, setLinkExpiry] = useState<"24h" | "7d" | "30d">("7d");
   const [maxUses, setMaxUses] = useState<number>(5);
   const [creatingLink, setCreatingLink] = useState(false);
+  const [revokingLink, setRevokingLink] = useState(false);
+  const [linkError, setLinkError] = useState("");
   const [generatedLinkInvite, setGeneratedLinkInvite] = useState<ProjectInvite | null>(null);
   const [copiedLink, setCopiedLink] = useState(false);
 
   // Mentor link state
   const [creatingMentorLink, setCreatingMentorLink] = useState(false);
+  const [mentorError, setMentorError] = useState("");
   const [mentorLink, setMentorLink] = useState<string | null>(null);
   const [copiedMentorLink, setCopiedMentorLink] = useState(false);
 
@@ -53,6 +58,19 @@ export function InviteTeammateModal({
   // Clean GitHub username
   const cleanUsername = usernameInput.replace(/^@/, "").trim();
   const isValidUsernameFormat = GITHUB_USERNAME_REGEX.test(cleanUsername);
+
+  // Reset transient modal feedback when closed so stale links are not shown on reopen
+  useEffect(() => {
+    if (!isOpen) {
+      setUsernameError("");
+      setLinkError("");
+      setMentorError("");
+      setGeneratedLinkInvite(null);
+      setMentorLink(null);
+      setCopiedLink(false);
+      setCopiedMentorLink(false);
+    }
+  }, [isOpen]);
 
   // Focus trap and ESC handler
   useEffect(() => {
@@ -159,19 +177,20 @@ export function InviteTeammateModal({
   async function handleCreateLinkInvite() {
     if (creatingLink) return;
     setCreatingLink(true);
+    setLinkError("");
 
     try {
       const invite = await api.createInvite(projectId, {
         type: "link",
         role: linkRole === "choose" ? null : linkRole,
         expiresIn: linkExpiry,
-        maxUses: Math.max(1, maxUses),
+        maxUses: Math.min(8, Math.max(1, maxUses || 1)),
       });
 
       setGeneratedLinkInvite(invite);
       onInviteSent(invite);
     } catch (err: unknown) {
-      alert(err instanceof Error ? err.message : "Failed to create link.");
+      setLinkError(err instanceof Error ? err.message : "Failed to create link.");
     } finally {
       setCreatingLink(false);
     }
@@ -207,12 +226,17 @@ export function InviteTeammateModal({
 
   // Revoke link from modal
   async function handleRevokeCurrentLink() {
-    if (!generatedLinkInvite) return;
+    if (!generatedLinkInvite || revokingLink) return;
+    setRevokingLink(true);
+    setLinkError("");
     try {
       await api.revokeInvite(generatedLinkInvite.id);
+      onInviteRevoked?.(generatedLinkInvite.id);
       setGeneratedLinkInvite(null);
     } catch (err: unknown) {
-      alert(err instanceof Error ? err.message : "Failed to revoke link.");
+      setLinkError(err instanceof Error ? err.message : "Failed to revoke link.");
+    } finally {
+      setRevokingLink(false);
     }
   }
 
@@ -220,6 +244,7 @@ export function InviteTeammateModal({
   async function handleCreateMentorLink() {
     if (creatingMentorLink) return;
     setCreatingMentorLink(true);
+    setMentorError("");
 
     try {
       const invite = await api.createInvite(projectId, {
@@ -230,7 +255,7 @@ export function InviteTeammateModal({
       setMentorLink(`${baseUrl}/invite/${invite.token}`);
       onInviteSent(invite);
     } catch (err: unknown) {
-      alert(err instanceof Error ? err.message : "Failed to create mentor link.");
+      setMentorError(err instanceof Error ? err.message : "Failed to create mentor link.");
     } finally {
       setCreatingMentorLink(false);
     }
@@ -283,9 +308,6 @@ export function InviteTeammateModal({
         {/* Tab A Content */}
         {activeTab === "username" && (
           <form className="invite-tab-content" onSubmit={handleSendUsernameInvite}>
-            <p className="link-explainer">
-              Creates a link restricted to that GitHub account. Copy and share the link from the pending invites list.
-            </p>
             <div className="invite-form-group">
               <label htmlFor="github-username">GitHub username</label>
               <div className="username-input-wrapper">
@@ -359,7 +381,7 @@ export function InviteTeammateModal({
                 disabled={sendingUsername || isRateLimited || !cleanUsername}
                 type="submit"
               >
-                {sendingUsername ? "Creating invite..." : "Create invite"}
+                {sendingUsername ? "Sending invite..." : "Send invite"}
               </button>
             </div>
           </form>
@@ -475,13 +497,24 @@ export function InviteTeammateModal({
                 <div className="link-meta-row">
                   <span>
                     Expires in {linkExpiry === "24h" ? "24 hours" : linkExpiry === "7d" ? "7 days" : "30 days"} •{" "}
-                    {generatedLinkInvite.max_uses ?? 5} uses remaining
+                    {Math.max(0, (generatedLinkInvite.max_uses ?? 5) - (generatedLinkInvite.uses_count ?? 0))} uses remaining
                   </span>
-                  <button className="text-button text-danger" onClick={handleRevokeCurrentLink} type="button">
-                    Revoke link
+                  <button
+                    className="text-button text-danger"
+                    disabled={revokingLink}
+                    onClick={handleRevokeCurrentLink}
+                    type="button"
+                  >
+                    {revokingLink ? "Revoking..." : "Revoke link"}
                   </button>
                 </div>
               </div>
+            )}
+
+            {linkError && (
+              <p aria-live="assertive" className="error-message" role="alert">
+                {linkError}
+              </p>
             )}
           </div>
         )}
@@ -495,6 +528,11 @@ export function InviteTeammateModal({
             <div>
               <strong>Invite a mentor (view only)</strong>
               <p>Mentors can watch the tree but can&apos;t change anything.</p>
+              {mentorError && (
+                <p aria-live="assertive" className="error-message" role="alert">
+                  {mentorError}
+                </p>
+              )}
             </div>
           </div>
           <div className="mentor-section-right">

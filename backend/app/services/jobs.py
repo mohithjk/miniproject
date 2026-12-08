@@ -8,14 +8,29 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
-from app.models import Commit, Edge, Event, Job, Node, NodeCommit, Project
+from app.models import Commit, Edge, Event, Job, Node, NodeCommit, Project, ProjectSummary
 from app.services.notify import create_notification
+from app.services.summary import create_summary_version, get_latest_summary
 from app.services.unlock import (
     advance_node_incremental,
     calculate_completion_score,
     decide_completion_action,
     unlock_node,
 )
+
+
+def _summary_to_plan_input(summary: Optional[ProjectSummary]) -> Optional[dict[str, Any]]:
+    if summary is None or summary.is_empty:
+        return None
+    return {
+        "project_name": summary.project_name,
+        "purpose": summary.purpose,
+        "problem_solved": summary.problem_solved,
+        "features": summary.features or [],
+        "tech_stack": summary.tech_stack or {},
+        "work_by_role": summary.work_by_role or {},
+        "uncertain_items": summary.uncertain_items or [],
+    }
 
 
 # --- Explicit Tag Matching Helpers ---
@@ -71,17 +86,25 @@ def find_path_match(files: list[str], open_nodes: list[Node]) -> Optional[Node]:
 
 # --- Job Handlers ---
 async def process_plan_job(job: Job, db: AsyncSession) -> dict[str, Any]:
-    """Execute a plan job, save the validated draft event, and mark the job done."""
+    """Execute a plan job: generates validated draft plan from README/context/summary, saves event, and marks job done."""
     project_id = job.payload.get("project_id")
     readme = job.payload.get("readme", "")
     file_tree = job.payload.get("file_tree", [])
     repository_context = job.payload.get("repository_context", {})
+
+    latest_summary: Optional[ProjectSummary] = None
+    if project_id:
+        proj = await db.get(Project, project_id)
+        if proj and proj.readme_text and (not readme or len(proj.readme_text) > len(readme)):
+            readme = proj.readme_text
+        latest_summary = await get_latest_summary(project_id, db)
 
     try:
         plan_data = await ai_interface.generate_plan(
             readme=readme,
             file_tree=file_tree,
             repository_context=repository_context,
+            summary=_summary_to_plan_input(latest_summary),
         )
     except Exception as exc:
         error_msg = f"Plan generation failed: {str(exc)}"
@@ -103,6 +126,11 @@ async def process_plan_job(job: Job, db: AsyncSession) -> dict[str, Any]:
         payload=plan_data,
     )
     db.add(event)
+
+    if project_id:
+        proj = await db.get(Project, project_id)
+        if proj and not latest_summary:
+            await create_summary_version(project=proj, db=db, file_tree=file_tree)
 
     job.status = "done"
     job.payload = {**job.payload, "result": plan_data}
@@ -499,6 +527,31 @@ async def run_worker_until_empty(db: AsyncSession, max_jobs: int = 50) -> int:
     return processed
 
 
+async def regenerate_draft_plan_for_project(
+    project: Project,
+    db: AsyncSession,
+    summary: Optional[ProjectSummary] = None,
+    file_tree: Optional[list[str]] = None,
+) -> dict[str, Any]:
+    """Generate and persist a fresh draft plan event without altering project approval status."""
+    target_summary = summary or await get_latest_summary(project.id, db)
+    plan_data = await ai_interface.generate_plan(
+        readme=project.readme_text or "",
+        file_tree=file_tree or [],
+        repository_context={},
+        summary=_summary_to_plan_input(target_summary),
+    )
+    db.add(
+        Event(
+            project_id=project.id,
+            type="plan_draft",
+            payload=plan_data,
+        )
+    )
+    await db.commit()
+    return plan_data
+
+
 async def get_or_generate_draft_plan(project_id: int, db: AsyncSession) -> dict[str, Any]:
     """Retrieve existing draft plan event or process pending plan job for project."""
     event_stmt = (
@@ -533,11 +586,13 @@ async def get_or_generate_draft_plan(project_id: int, db: AsyncSession) -> dict[
         )
 
     proj = await db.get(Project, project_id)
+    latest_summary = await get_latest_summary(project_id, db)
     try:
         plan_data = await ai_interface.generate_plan(
             readme=proj.readme_text or "" if proj else "",
             file_tree=[],
             repository_context={},
+            summary=_summary_to_plan_input(latest_summary),
         )
     except Exception as exc:
         error_msg = f"Plan generation failed: {str(exc)}"

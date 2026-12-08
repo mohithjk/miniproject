@@ -1,7 +1,6 @@
+from ai import ai_interface
 from fastapi import APIRouter
 from pydantic import BaseModel, Field
-
-from ai import ai_interface
 
 router = APIRouter(prefix="/demo", tags=["demo"])
 

@@ -18,10 +18,12 @@ from app.schemas import (
     EdgeSchema,
     NodeSchema,
     ProjectCreate,
+    ProjectOwnerResponse,
     ProjectResponse,
     UnderstandingRefineRequest,
 )
 from app.services import github
+from app.services.summary import create_summary_version
 from app.services.unlock import advance_node_incremental, build_tree_response, initialize_first_node
 
 logger = logging.getLogger(__name__)
@@ -33,7 +35,7 @@ def _is_local_webhook_url(url: str) -> bool:
     return (urlparse(url).hostname or "").lower() in {"localhost", "127.0.0.1", "0.0.0.0"}
 
 
-@router.post("", response_model=ProjectResponse, status_code=status.HTTP_201_CREATED)
+@router.post("", response_model=ProjectOwnerResponse, status_code=status.HTTP_201_CREATED)
 async def create_project(
     body: ProjectCreate,
     current_user: User = Depends(get_current_user),
@@ -132,7 +134,10 @@ async def create_project(
     db.add(project)
     await db.flush()
 
-    # 6. Add creator as project member
+    # 6. Generate initial README summary (v1)
+    await create_summary_version(project=project, db=db, file_tree=file_tree)
+
+    # 7. Add creator as project member
     owner_role = body.owner_role.value if hasattr(body.owner_role, "value") else str(body.owner_role)
     creator_member = Member(
         project_id=project.id,
@@ -174,12 +179,12 @@ async def create_project(
     return project
 
 
-@router.get("", response_model=list[ProjectResponse])
+@router.get("", response_model=list[ProjectOwnerResponse | ProjectResponse])
 async def list_projects(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    """List all projects where current user is the owner or a member."""
+    """List all projects where current user is the owner or a member (webhook_secret only for owners)."""
     stmt = (
         select(Project)
         .outerjoin(Member, Project.id == Member.project_id)
@@ -191,7 +196,12 @@ async def list_projects(
     )
     result = await db.execute(stmt)
     projects = result.scalars().all()
-    return projects
+    return [
+        ProjectOwnerResponse.model_validate(project)
+        if project.owner_id == current_user.id
+        else ProjectResponse.model_validate(project)
+        for project in projects
+    ]
 
 
 @router.get("/{id}/next-work")
@@ -202,6 +212,7 @@ async def get_next_work(
 ):
     """Use the local AI provider to explain the best next implementation step."""
     from ai import ai_interface
+
     from app.models import Commit, Node
 
     node_stmt = select(Node).where(Node.project_id == project.id).order_by(Node.id)
@@ -238,13 +249,16 @@ async def get_next_work(
     return await ai_interface.recommend_next_work(node_payload, commit_payload)
 
 
-@router.get("/{id}", response_model=ProjectResponse)
+@router.get("/{id}", response_model=ProjectOwnerResponse | ProjectResponse)
 async def get_project(
     id: int,
     project: Project = Depends(require_member),
+    current_user: User = Depends(get_current_user),
 ):
-    """Retrieve details for a project. Enforces membership verification."""
-    return project
+    """Retrieve details for a project; restrict webhook_secret to the project owner."""
+    if project.owner_id == current_user.id:
+        return ProjectOwnerResponse.model_validate(project)
+    return ProjectResponse.model_validate(project)
 
 
 async def _ensure_project_understanding(

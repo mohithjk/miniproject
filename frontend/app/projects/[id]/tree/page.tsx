@@ -12,7 +12,7 @@ import { TreeCanvas } from "@/components/TreeCanvas";
 import { ApiError, api, useMockData } from "@/lib/api";
 import { getCurrentUser } from "@/lib/auth";
 import { clearSession, getSessionUser } from "@/lib/session";
-import type { NextWorkRecommendation, NodeDetail, Project, ProjectTree, TreeNode, User } from "@/lib/types";
+import type { Member, NextWorkRecommendation, NodeDetail, Project, ProjectTree, TreeNode, User } from "@/lib/types";
 
 function formatConfidence(confidence: number) {
   return `${Math.round(confidence * 100)}%`;
@@ -24,6 +24,7 @@ export default function ProjectTreePage() {
   const router = useRouter();
   const [user, setUser] = useState<User | null>(null);
   const [project, setProject] = useState<Project | null>(null);
+  const [members, setMembers] = useState<Member[]>([]);
   const [tree, setTree] = useState<ProjectTree | null>(null);
   const [selectedNode, setSelectedNode] = useState<TreeNode | null>(null);
   const [detail, setDetail] = useState<NodeDetail | null>(null);
@@ -32,8 +33,10 @@ export default function ProjectTreePage() {
   const [nextWork, setNextWork] = useState<NextWorkRecommendation | null>(null);
   const [nextWorkLoading, setNextWorkLoading] = useState(false);
   const [confirming, setConfirming] = useState(false);
+  const [assigningOwner, setAssigningOwner] = useState(false);
   const [error, setError] = useState("");
   const [pollError, setPollError] = useState("");
+  const [ownerError, setOwnerError] = useState("");
   const [demoMode, setDemoMode] = useState(false);
   const demoModeRef = useRef(false);
   demoModeRef.current = demoMode;
@@ -71,6 +74,7 @@ export default function ProjectTreePage() {
     selectedNodeId.current = null;
     setSelectedNode(null);
     setDetail(null);
+    setOwnerError("");
   }, []);
 
   const refreshTree = useCallback(async (includeDetail = false) => {
@@ -111,8 +115,12 @@ export default function ProjectTreePage() {
     if (!user) return;
     let active = true;
 
-    Promise.all([api.getProject(projectId), api.getProjectTree(projectId)])
-      .then(([projectDetails, projectTree]) => {
+    Promise.all([
+      api.getProject(projectId),
+      api.getProjectTree(projectId),
+      api.getMembers(projectId).catch(() => []),
+    ])
+      .then(([projectDetails, projectTree, projectMembers]) => {
         if (!active) return;
         if (
           (useMockData && projectDetails.summary_confirmed === false)
@@ -123,6 +131,7 @@ export default function ProjectTreePage() {
         }
         setProject(projectDetails);
         setTree(projectTree);
+        setMembers(projectMembers);
         setError("");
         if (!useMockData) {
           setNextWorkLoading(true);
@@ -194,9 +203,64 @@ export default function ProjectTreePage() {
       returnFocus.current = document.activeElement;
     }
     selectedNodeId.current = node.id;
+    setOwnerError("");
     setSelectedNode(node);
     void loadNodeDetail(node.id);
   }, [loadNodeDetail]);
+
+  async function assignOwner(nextOwnerId: number | null) {
+    if (!detail || assigningOwner) return;
+    const currentOwnerId = detail.owner?.id ?? detail.node.owner_id ?? null;
+    if (nextOwnerId === currentOwnerId) return;
+
+    const targetNodeId = detail.node.id;
+    setAssigningOwner(true);
+    setOwnerError("");
+    try {
+      await api.updateNodeOwner(targetNodeId, nextOwnerId);
+      const matchedMember = nextOwnerId === null
+        ? null
+        : members.find((member) => member.user_id === nextOwnerId) ?? null;
+      const updatedOwner = nextOwnerId === null
+        ? null
+        : {
+            id: nextOwnerId,
+            username: matchedMember?.username ?? `Member ${nextOwnerId}`,
+            avatar_url: null,
+          };
+
+      setDetail((current) =>
+        current && current.node.id === targetNodeId
+          ? {
+              ...current,
+              node: { ...current.node, owner_id: nextOwnerId },
+              owner: updatedOwner,
+            }
+          : current,
+      );
+      setTree((current) =>
+        current
+          ? {
+              ...current,
+              nodes: current.nodes.map((node) =>
+                node.id === targetNodeId ? { ...node, owner_id: nextOwnerId } : node,
+              ),
+            }
+          : current,
+      );
+      await refreshTree(true);
+    } catch (requestError: unknown) {
+      if (!handleAuthError(requestError)) {
+        setOwnerError(
+          requestError instanceof Error
+            ? requestError.message
+            : "Could not update work item owner.",
+        );
+      }
+    } finally {
+      setAssigningOwner(false);
+    }
+  }
 
   async function confirmCompletion() {
     if (!detail) return;
@@ -227,6 +291,7 @@ export default function ProjectTreePage() {
   }
 
   const isUserMentor = getCurrentUser()?.role === "mentor";
+  const canAssignOwner = Boolean(!isUserMentor && !demoMode && user && project);
 
   const canConfirm = Boolean(
     !isUserMentor
@@ -343,7 +408,7 @@ export default function ProjectTreePage() {
                 <div>
                   <p className="eyebrow">AI next step</p>
                   {nextWorkLoading ? (
-                    <p>Asking Ollama what should happen next...</p>
+                    <p>Asking AI what should happen next...</p>
                   ) : nextWork ? (
                     <>
                       <h2>{nextWork.node_key ? `Work on ${nextWork.node_key}` : "No node currently recommended"}</h2>
@@ -355,7 +420,7 @@ export default function ProjectTreePage() {
                       )}
                     </>
                   ) : (
-                    <p>Ollama could not produce a recommendation right now.</p>
+                    <p>AI could not produce a recommendation right now.</p>
                   )}
                 </div>
               </div>
@@ -412,7 +477,42 @@ export default function ProjectTreePage() {
                       </section>
                       <section>
                         <h3>Owner</h3>
-                        <p>{detail.owner?.username ?? "Unassigned"}</p>
+                        {canAssignOwner ? (
+                          <>
+                            <label className="sr-only" htmlFor="node-owner-select">
+                              Work item owner
+                            </label>
+                            <select
+                              aria-busy={assigningOwner}
+                              className="form-control"
+                              disabled={assigningOwner}
+                              id="node-owner-select"
+                              onChange={(event) => {
+                                const raw = event.target.value;
+                                void assignOwner(raw === "" ? null : Number(raw));
+                              }}
+                              value={detail.owner ? String(detail.owner.id) : detail.node.owner_id ? String(detail.node.owner_id) : ""}
+                            >
+                              <option value="">Unassigned</option>
+                              {detail.owner && !members.some((member) => member.user_id === detail.owner?.id) && (
+                                <option value={String(detail.owner.id)}>{detail.owner.username}</option>
+                              )}
+                              {members.map((member) => (
+                                <option key={member.user_id} value={String(member.user_id)}>
+                                  {member.username ?? `Member ${member.user_id}`} ({member.role.replace("_", " / ")})
+                                </option>
+                              ))}
+                            </select>
+                            {assigningOwner && <p className="confirm-owner-note">Updating owner...</p>}
+                            {ownerError && (
+                              <p className="error-message" role="alert">
+                                {ownerError}
+                              </p>
+                            )}
+                          </>
+                        ) : (
+                          <p>{detail.owner?.username ?? "Unassigned"}</p>
+                        )}
                       </section>
                       <section>
                         <h3>Commits ({detail.commits.length})</h3>

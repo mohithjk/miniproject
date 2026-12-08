@@ -37,9 +37,18 @@ export default function AcceptInvitePage() {
     if (!token) return;
     setLoading(true);
     setError(null);
+    let redirectingToViewer = false;
 
     try {
       const data = await api.getInvite(token);
+
+      // If mentor invite, route directly to viewer without flashing join UI
+      if (data.invite.type === "mentor") {
+        redirectingToViewer = true;
+        router.replace(`/view/${data.invite.token}`);
+        return;
+      }
+
       setInvite(data.invite);
       setProject(data.project);
       setInvitedBy(data.invited_by);
@@ -47,16 +56,12 @@ export default function AcceptInvitePage() {
       if (data.invite.role) {
         setChosenRole(data.invite.role);
       }
-
-      // If mentor invite, route directly to viewer
-      if (data.invite.type === "mentor") {
-        router.replace(`/view/${data.invite.token}`);
-        return;
-      }
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : "This invite link is invalid or has expired.");
     } finally {
-      setLoading(false);
+      if (!redirectingToViewer) {
+        setLoading(false);
+      }
     }
   }, [router, token]);
 

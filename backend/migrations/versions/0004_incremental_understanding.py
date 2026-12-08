@@ -1,7 +1,7 @@
 """Add incremental understanding and parent_node_id columns.
 
-Revision ID: 0003_incremental_understanding
-Revises: 0002_project_invites
+Revision ID: 0004_incremental_understanding
+Revises: 0003_project_summaries, 0002_project_invites
 Create Date: 2026-12-08
 """
 from typing import Sequence, Union
@@ -10,8 +10,11 @@ import sqlalchemy as sa
 from alembic import op
 from sqlalchemy.dialects import postgresql
 
-revision: str = "0003_incremental_understanding"
-down_revision: Union[str, None] = "0002_project_invites"
+revision: str = "0004_incremental_understanding"
+down_revision: Union[str, tuple[str, ...], None] = (
+    "0003_project_summaries",
+    "0002_project_invites",
+)
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 

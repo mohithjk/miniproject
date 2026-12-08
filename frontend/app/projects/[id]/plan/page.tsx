@@ -3,12 +3,13 @@
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
-import { ArrowLeft, ArrowRight, Check, Plus, Trash2 } from "lucide-react";
+import { ArrowLeft, ArrowRight, Check, FileText, Plus, Trash2 } from "lucide-react";
 import { Brand } from "@/components/Brand";
 import { ConnectStepper } from "@/components/ConnectStepper";
 import { RoleSelect } from "@/components/RoleSelect";
-import { api } from "@/lib/api";
+import { ApiError, api } from "@/lib/api";
 import { getCurrentUser } from "@/lib/auth";
+import { clearSession } from "@/lib/session";
 import type { Plan, PlanNode, Project, Role } from "@/lib/types";
 
 const newNode = (nodes: PlanNode[]): PlanNode => {
@@ -44,7 +45,7 @@ export default function PlanReviewPage() {
     }
     const currentUser = getCurrentUser();
     if (!currentUser) {
-      router.replace("/login");
+      router.replace(`/login?redirect=${encodeURIComponent(`/projects/${projectId}/plan`)}`);
       return;
     }
     if (currentUser.role === "mentor") {
@@ -64,6 +65,11 @@ export default function PlanReviewPage() {
       setPlan(draft);
       setProject(projectDetails);
     } catch (loadError: unknown) {
+      if (loadError instanceof ApiError && loadError.status === 401) {
+        clearSession();
+        router.replace(`/login?redirect=${encodeURIComponent(`/projects/${projectId}/plan`)}`);
+        return;
+      }
       setError(loadError instanceof Error ? loadError.message : "Could not load the project plan.");
     } finally {
       setLoading(false);
@@ -323,9 +329,14 @@ export default function PlanReviewPage() {
 
             <div className="plan-actions">
               {isApproved ? (
-                <button className="primary-button" onClick={() => router.push(`/projects/${projectId}/members`)} type="button">
-                  Set up team roles <ArrowRight aria-hidden="true" size={17} />
-                </button>
+                <>
+                  <Link className="secondary-button" href={`/projects/${projectId}/summary`}>
+                    <FileText aria-hidden="true" size={16} /> View Project Summary
+                  </Link>
+                  <button className="primary-button" onClick={() => router.push(`/projects/${projectId}/members`)} type="button">
+                    Set up team roles <ArrowRight aria-hidden="true" size={17} />
+                  </button>
+                </>
               ) : (
                 <>
                   <button className="secondary-button" disabled={busy} onClick={saveDraft} type="button">

@@ -78,21 +78,18 @@ async def add_or_join_member(
             detail="Project not found",
         )
 
+    # Only the project owner can directly add members; teammates join via invitations.
+    if project.owner_id != current_user.id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only the project owner can add members directly; join via a valid invitation",
+        )
+
     # Determine target user
     if body.user_id is None or body.user_id == current_user.id:
         target_user_id = current_user.id
         target_username = current_user.username
     else:
-        caller_is_owner = project.owner_id == current_user.id
-        member_check = await db.execute(
-            select(Member).where(Member.project_id == id, Member.user_id == current_user.id)
-        )
-        if not caller_is_owner and not member_check.scalar_one_or_none():
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail="You must be a member of the project to add other users",
-            )
-
         target_user = await db.get(User, body.user_id)
         if not target_user:
             raise HTTPException(
@@ -270,4 +267,4 @@ async def remove_member(
     db.add(event)
     await db.commit()
 
-    return {"status": "removed", "user_id": user_id, "project_id": id}
+    return {"success": True, "status": "removed", "user_id": user_id, "project_id": id}

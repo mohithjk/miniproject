@@ -121,7 +121,7 @@ async def test_get_project_membership_authorization(client: AsyncClient, create_
 
 @pytest.mark.asyncio
 async def test_join_and_add_members(client: AsyncClient, create_user):
-    """POST /projects/{id}/members allows users to self-join or members to add others."""
+    """POST /projects/{id}/members rejects unauthorized self-joins and allows owner-authorized additions."""
     owner, _, owner_headers = await create_user(github_id=301, username="team_lead")
     dev_frontend, _, dev_headers = await create_user(github_id=302, username="frontend_dev")
     dev_ai, _, _ = await create_user(github_id=303, username="ai_engineer")
@@ -137,11 +137,19 @@ async def test_join_and_add_members(client: AsyncClient, create_user):
         )
         project_id = create_res.json()["id"]
 
-    # 1. Frontend dev self-joins project
-    join_res = await client.post(
+    # 1. Arbitrary authenticated user cannot self-join without an invitation or owner action
+    unauth_join = await client.post(
         f"/projects/{project_id}/members",
         json={"role": "frontend"},
         headers=dev_headers,
+    )
+    assert unauth_join.status_code == 403
+
+    # 2. Project owner adds frontend dev
+    join_res = await client.post(
+        f"/projects/{project_id}/members",
+        json={"role": "frontend", "user_id": dev_frontend.id},
+        headers=owner_headers,
     )
     assert join_res.status_code == 201
     join_data = join_res.json()
@@ -152,24 +160,78 @@ async def test_join_and_add_members(client: AsyncClient, create_user):
     dev_view = await client.get(f"/projects/{project_id}", headers=dev_headers)
     assert dev_view.status_code == 200
 
-    # 2. Duplicate self-join fails
-    dup_join = await client.post(
-        f"/projects/{project_id}/members",
-        json={"role": "frontend"},
-        headers=dev_headers,
-    )
-    assert dup_join.status_code == 400
-    assert "already a member" in dup_join.json()["detail"]
-
-    # 3. Existing member adds AI engineer
-    add_ai_res = await client.post(
+    # 3. Non-owner member cannot add other users directly
+    non_owner_add = await client.post(
         f"/projects/{project_id}/members",
         json={"role": "ai_ml", "user_id": dev_ai.id},
         headers=dev_headers,
     )
+    assert non_owner_add.status_code == 403
+
+    # 4. Duplicate member add by owner fails
+    dup_join = await client.post(
+        f"/projects/{project_id}/members",
+        json={"role": "frontend", "user_id": dev_frontend.id},
+        headers=owner_headers,
+    )
+    assert dup_join.status_code == 400
+    assert "already a member" in dup_join.json()["detail"]
+
+    # 5. Project owner adds AI engineer
+    add_ai_res = await client.post(
+        f"/projects/{project_id}/members",
+        json={"role": "ai_ml", "user_id": dev_ai.id},
+        headers=owner_headers,
+    )
     assert add_ai_res.status_code == 201
     assert add_ai_res.json()["user_id"] == dev_ai.id
     assert add_ai_res.json()["role"] == "ai_ml"
+
+
+@pytest.mark.asyncio
+async def test_webhook_secret_restricted_to_owner(client: AsyncClient, create_user):
+    """webhook_secret is returned to the project owner but omitted from ordinary member responses."""
+    _, _, owner_headers = await create_user(github_id=311, username="secret_owner")
+    member, _, member_headers = await create_user(github_id=312, username="ordinary_member")
+
+    with patch("app.services.github.fetch_readme", new_callable=AsyncMock, return_value="# Readme"), \
+         patch("app.services.github.fetch_file_tree", new_callable=AsyncMock, return_value=[]), \
+         patch("app.services.github.register_webhook", new_callable=AsyncMock, return_value={"id": 1}):
+        create_res = await client.post(
+            "/projects",
+            json={"repo_owner": "sec-org", "repo_name": "sec-repo", "owner_role": "backend"},
+            headers=owner_headers,
+        )
+        assert create_res.status_code == 201
+        project_id = create_res.json()["id"]
+        assert "webhook_secret" in create_res.json()
+
+    # Add ordinary member via owner
+    add_res = await client.post(
+        f"/projects/{project_id}/members",
+        json={"role": "frontend", "user_id": member.id},
+        headers=owner_headers,
+    )
+    assert add_res.status_code == 201
+
+    # Owner sees webhook_secret on GET /projects/{id} and GET /projects
+    owner_get = await client.get(f"/projects/{project_id}", headers=owner_headers)
+    assert owner_get.status_code == 200
+    assert "webhook_secret" in owner_get.json()
+
+    owner_list = await client.get("/projects", headers=owner_headers)
+    assert owner_list.status_code == 200
+    assert "webhook_secret" in owner_list.json()[0]
+
+    # Ordinary member never sees webhook_secret on GET /projects/{id} or GET /projects
+    member_get = await client.get(f"/projects/{project_id}", headers=member_headers)
+    assert member_get.status_code == 200
+    assert "webhook_secret" not in member_get.text
+
+    member_list = await client.get("/projects", headers=member_headers)
+    assert member_list.status_code == 200
+    assert len(member_list.json()) == 1
+    assert "webhook_secret" not in member_list.text
 
 
 @pytest.mark.asyncio
@@ -192,8 +254,12 @@ async def test_list_my_projects(client: AsyncClient, create_user):
         p3 = await client.post("/projects", json={"repo_owner": "b", "repo_name": "p3"}, headers=headers_b)
         p3_id = p3.json()["id"]
 
-    # Bob joins project 1
-    join_res = await client.post(f"/projects/{p1_id}/members", json={"role": "frontend"}, headers=headers_b)
+    # Alice (owner) adds Bob to project 1
+    join_res = await client.post(
+        f"/projects/{p1_id}/members",
+        json={"role": "frontend", "user_id": user_b.id},
+        headers=headers_a,
+    )
     assert join_res.status_code == 201
 
     # Alice lists: should see p1 and p2, but not p3
