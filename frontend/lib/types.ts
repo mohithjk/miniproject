@@ -9,6 +9,8 @@ export type AuthResponse = {
   access_token: string;
   token_type: string;
   user: User;
+  redirect_to?: string | null;
+  role?: "student" | "mentor" | null;
 };
 
 // Keep the project type limited to fields the dashboard actually displays.

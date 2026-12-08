@@ -12,6 +12,7 @@ import {
   Eye,
   Mail,
   Plus,
+  RefreshCw,
   Trash2,
   Users,
   X,
@@ -41,6 +42,16 @@ function formatRelativeTime(isoString?: string): string {
   }
 }
 
+function canResend(lastSentAt?: string): boolean {
+  if (!lastSentAt) return true;
+  try {
+    const elapsed = Date.now() - new Date(lastSentAt).getTime();
+    return elapsed > 60000; // 1 minute cooldown
+  } catch {
+    return true;
+  }
+}
+
 export default function ProjectMembersPage() {
   const params = useParams<{ id: string }>();
   const searchParams = useSearchParams();
@@ -63,6 +74,9 @@ export default function ProjectMembersPage() {
   const [copiedInviteId, setCopiedInviteId] = useState<number | null>(null);
   const [confirmRevokeId, setConfirmRevokeId] = useState<number | null>(null);
   const [confirmRemoveUserId, setConfirmRemoveUserId] = useState<number | null>(null);
+  const [resendingInviteId, setResendingInviteId] = useState<number | null>(null);
+  const [revokingInviteId, setRevokingInviteId] = useState<number | null>(null);
+  const [inviteError, setInviteError] = useState("");
   const [toastMessage, setToastMessage] = useState<string | null>(null);
 
   // Check for newly joined toast from query params
@@ -148,25 +162,66 @@ export default function ProjectMembersPage() {
   }
 
   function handleInviteCreated(newInvite: ProjectInvite) {
+    setInviteError("");
     setInvites((prev) => [newInvite, ...prev]);
-    const label = newInvite.github_username ? `@${newInvite.github_username}` : "Invite link";
+    const label = newInvite.github_username
+      ? `@${newInvite.github_username}`
+      : newInvite.type === "mentor"
+        ? "Mentor link"
+        : "Invite link";
     setToastMessage(`Invite created for ${label}`);
     setTimeout(() => setToastMessage(null), 4000);
   }
 
-  async function handleRevokeInvite(inviteId: number) {
+  function handleInviteRevokedFromModal(inviteId: number) {
+    setInviteError("");
+    setInvites((prev) => prev.map((i) => (i.id === inviteId ? { ...i, status: "revoked" } : i)));
+    setToastMessage("Invite revoked.");
+    setTimeout(() => setToastMessage(null), 3000);
+  }
+
+  async function handleResendInvite(inviteId: number) {
+    if (resendingInviteId !== null) return;
+    setResendingInviteId(inviteId);
+    setInviteError("");
     try {
-      await api.revokeInvite(inviteId);
-      setInvites((prev) => prev.filter((i) => i.id !== inviteId));
+      const updated = await api.resendInvite(inviteId);
+      setInvites((prev) => prev.map((i) => (i.id === inviteId ? updated : i)));
+      setToastMessage("Invite resent.");
+      setTimeout(() => setToastMessage(null), 3000);
+    } catch (err: unknown) {
+      if (err instanceof ApiError && err.status === 410) {
+        await loadData();
+      }
+      setInviteError(err instanceof Error ? err.message : "Failed to resend invite.");
+    } finally {
+      setResendingInviteId(null);
+    }
+  }
+
+  async function handleRevokeInvite(inviteId: number) {
+    if (revokingInviteId !== null) return;
+    setRevokingInviteId(inviteId);
+    setInviteError("");
+    try {
+      const updated = await api.revokeInvite(inviteId);
+      setInvites((prev) => prev.map((i) => (i.id === inviteId ? updated : i)));
       setConfirmRevokeId(null);
       setToastMessage("Invite revoked.");
       setTimeout(() => setToastMessage(null), 3000);
     } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : "Failed to revoke invite.");
+      if (err instanceof ApiError && (err.status === 400 || err.status === 404)) {
+        await loadData();
+      }
+      setConfirmRevokeId(null);
+      setInviteError(err instanceof Error ? err.message : "Failed to revoke invite.");
+    } finally {
+      setRevokingInviteId(null);
     }
   }
 
   async function handleRemoveMember(memberUserId: number, username?: string | null) {
+    setInviteError("");
     try {
       await api.removeMember(projectId, memberUserId);
       setMembers((prev) => prev.filter((m) => m.user_id !== memberUserId));
@@ -174,7 +229,7 @@ export default function ProjectMembersPage() {
       setToastMessage(`Removed ${username || "member"} from project.`);
       setTimeout(() => setToastMessage(null), 3000);
     } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : "Failed to remove member.");
+      setInviteError(err instanceof Error ? err.message : "Failed to remove member.");
     }
   }
 
@@ -389,6 +444,12 @@ export default function ProjectMembersPage() {
               </ul>
             )}
 
+            {inviteError && (
+              <p className="error-message" role="alert">
+                {inviteError}
+              </p>
+            )}
+
             {/* PENDING INVITES LIST */}
             {pendingInvites.length > 0 && (
               <div className="pending-invites-block">
@@ -400,8 +461,16 @@ export default function ProjectMembersPage() {
                 <ul className="pending-invites-list">
                   {pendingInvites.map((invite) => {
                     const isUsername = invite.type === "username";
-                    const label = isUsername ? `@${invite.github_username}` : "Invite link";
+                    const isMentorInvite = invite.type === "mentor";
+                    const label = isUsername
+                      ? `@${invite.github_username}`
+                      : isMentorInvite
+                        ? "Mentor link"
+                        : "Invite link";
                     const isExpired = invite.status === "expired" || new Date() > new Date(invite.expires_at);
+                    const resendReady = canResend(invite.last_sent_at);
+                    const isResending = resendingInviteId === invite.id;
+                    const isRevoking = revokingInviteId === invite.id;
 
                     return (
                       <li className="pending-invite-row" key={invite.id}>
@@ -411,10 +480,17 @@ export default function ProjectMembersPage() {
 
                         <div className="pending-invite-info">
                           <span className="pending-invite-name">{label}</span>
-                          <span className="pending-invite-time">{formatRelativeTime(invite.created_at)}</span>
+                          <span className="pending-invite-time">
+                            {formatRelativeTime(invite.created_at)}
+                            {invite.type === "link" && invite.max_uses
+                              ? ` • ${invite.uses_count ?? 0}/${invite.max_uses} used`
+                              : ""}
+                          </span>
                         </div>
 
-                        {invite.role ? (
+                        {isMentorInvite ? (
+                          <span className="role-tag role-tag-open">View only</span>
+                        ) : invite.role ? (
                           <span className={`role-tag role-tag-${invite.role}`}>
                             {invite.role.replace("_", " / ")}
                           </span>
@@ -427,6 +503,26 @@ export default function ProjectMembersPage() {
                         </span>
 
                         <div className="pending-actions">
+                          {isUsername && (
+                            <button
+                              aria-label="Resend invite"
+                              className="pending-action-btn"
+                              disabled={isExpired || !resendReady || isResending}
+                              onClick={() => handleResendInvite(invite.id)}
+                              title={
+                                isExpired
+                                  ? "Expired invitations cannot be resent"
+                                  : resendReady
+                                    ? "Resend invite"
+                                    : "Wait 1 minute before resending"
+                              }
+                              type="button"
+                            >
+                              <RefreshCw aria-hidden="true" size={13} />
+                              <span>{isResending ? "Resending..." : "Resend"}</span>
+                            </button>
+                          )}
+
                           <button
                             aria-label="Copy invite link"
                             className="pending-action-btn"
@@ -449,9 +545,10 @@ export default function ProjectMembersPage() {
                           {/* Revoke button with confirm */}
                           {confirmRevokeId === invite.id ? (
                             <div className="confirm-revoke-pop">
-                              <span>Revoke?</span>
+                              <span>{isRevoking ? "Revoking..." : "Revoke?"}</span>
                               <button
                                 className="btn-confirm-yes"
+                                disabled={isRevoking}
                                 onClick={() => handleRevokeInvite(invite.id)}
                                 type="button"
                               >
@@ -459,6 +556,7 @@ export default function ProjectMembersPage() {
                               </button>
                               <button
                                 className="btn-confirm-no"
+                                disabled={isRevoking}
                                 onClick={() => setConfirmRevokeId(null)}
                                 type="button"
                               >
@@ -469,6 +567,7 @@ export default function ProjectMembersPage() {
                             <button
                               aria-label="Revoke invite"
                               className="pending-action-btn revoke-btn"
+                              disabled={isRevoking}
                               onClick={() => setConfirmRevokeId(invite.id)}
                               type="button"
                             >
@@ -509,6 +608,7 @@ export default function ProjectMembersPage() {
         existingMembers={members}
         isOpen={isInviteModalOpen}
         onClose={() => setIsInviteModalOpen(false)}
+        onInviteRevoked={handleInviteRevokedFromModal}
         onInviteSent={handleInviteCreated}
         projectId={projectId}
       />

@@ -93,7 +93,7 @@ async def fetch_repository_context(
                 headers=_headers(token),
             )
             branch = repo_info.json().get("default_branch", "main") if repo_info.status_code == 200 else "main"
-        except AttributeError:
+        except (AttributeError, httpx.HTTPError):
             branch = "main"
         for path in selected:
             try:
@@ -105,7 +105,7 @@ async def fetch_repository_context(
                 if response.status_code == 200:
                     text = response.text.replace("\x00", "")[:6000]
                     excerpts[path] = text
-            except AttributeError:
+            except (AttributeError, httpx.HTTPError):
                 continue
 
     return {

@@ -1,7 +1,8 @@
 """Authentication, token encryption, JWT handling, and GitHub OAuth endpoints."""
+import secrets
 from datetime import datetime, timedelta, timezone
 from typing import Optional
-from urllib.parse import urlencode
+from urllib.parse import quote, urlsplit
 
 import httpx
 import jwt
@@ -177,24 +178,97 @@ async def require_member(
     return project
 
 
+# --- GitHub OAuth State & Redirect Validation ---
+def validate_safe_redirect(redirect: Optional[str]) -> Optional[str]:
+    """Allow only safe relative app paths (e.g. '/invite/token'); reject external URLs."""
+    if redirect is None:
+        return None
+    cleaned = redirect.strip()
+    if not cleaned:
+        return None
+    if any(ch in cleaned for ch in ("\\", "\r", "\n", "\t", "\x00")):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid redirect URL",
+        )
+    if not cleaned.startswith("/") or cleaned.startswith("//"):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid redirect URL",
+        )
+    parsed = urlsplit(cleaned)
+    if parsed.scheme or parsed.netloc or not parsed.path.startswith("/"):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid redirect URL",
+        )
+    return cleaned
+
+
+def create_oauth_state(redirect_to: Optional[str], role: Optional[str]) -> str:
+    """Create a short-lived signed JWT carrying validated OAuth redirect & role."""
+    now = datetime.now(timezone.utc)
+    payload = {
+        "purpose": "github_oauth_state",
+        "nonce": secrets.token_urlsafe(16),
+        "redirect": redirect_to,
+        "role": role,
+        "iat": now,
+        "exp": now + timedelta(minutes=10),
+    }
+    return jwt.encode(payload, settings.SECRET_KEY, algorithm=settings.JWT_ALGORITHM)
+
+
+def decode_oauth_state(state: str) -> tuple[Optional[str], Optional[str]]:
+    """Verify and extract redirect path and role from a signed OAuth state token."""
+    try:
+        payload = jwt.decode(state, settings.SECRET_KEY, algorithms=[settings.JWT_ALGORITHM])
+    except jwt.PyJWTError:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid or expired OAuth state",
+        )
+
+    if payload.get("purpose") != "github_oauth_state":
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid OAuth state",
+        )
+
+    redirect_raw = payload.get("redirect")
+    safe_redirect = validate_safe_redirect(redirect_raw) if isinstance(redirect_raw, str) else None
+    role_raw = payload.get("role")
+    role = role_raw if role_raw in {"student", "mentor"} else None
+    return safe_redirect, role
+
+
 # --- GitHub OAuth Endpoints ---
 @auth_router.get("/github/login")
-async def github_login(state: str):
-    """Redirect user to GitHub OAuth authorize screen."""
-    if not settings.GITHUB_CLIENT_ID:
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="GitHub OAuth is not configured",
-        )
-    if len(state) < 16 or len(state) > 128:
-        raise HTTPException(status_code=400, detail="Invalid OAuth state")
-    github_auth_url = "https://github.com/login/oauth/authorize?" + urlencode(
-        {
-            "client_id": settings.GITHUB_CLIENT_ID,
-            "redirect_uri": settings.GITHUB_REDIRECT_URI,
-            "scope": "read:user public_repo",
-            "state": state,
-        }
+async def github_login(
+    role: Optional[str] = None,
+    redirect: Optional[str] = None,
+    state: Optional[str] = None,
+):
+    """Redirect user to GitHub OAuth authorize screen with signed or caller-provided state."""
+    if state is not None:
+        if not settings.GITHUB_CLIENT_ID:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="GitHub OAuth is not configured",
+            )
+        if len(state) < 16 or len(state) > 128:
+            raise HTTPException(status_code=400, detail="Invalid OAuth state")
+        state_token = state
+    else:
+        safe_redirect = validate_safe_redirect(redirect)
+        safe_role = role if role in {"student", "mentor"} else None
+        state_token = create_oauth_state(safe_redirect, safe_role)
+    github_auth_url = (
+        "https://github.com/login/oauth/authorize"
+        f"?client_id={settings.GITHUB_CLIENT_ID}"
+        f"&redirect_uri={quote(settings.GITHUB_REDIRECT_URI, safe=':/')}"
+        "&scope=read:user%20public_repo"
+        f"&state={quote(state_token, safe='')}"
     )
     return RedirectResponse(url=github_auth_url)
 
@@ -202,14 +276,14 @@ async def github_login(state: str):
 @auth_router.get("/github/callback", response_model=TokenResponse)
 async def github_callback(
     code: str,
+    state: Optional[str] = None,
     db: AsyncSession = Depends(get_db),
 ):
     """Exchange GitHub OAuth code for access token, upsert user, and return JWT."""
-    if not settings.GITHUB_CLIENT_ID or not settings.GITHUB_CLIENT_SECRET:
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="GitHub OAuth is not configured",
-        )
+    redirect_to: Optional[str] = None
+    role: Optional[str] = None
+    if state is not None:
+        redirect_to, role = decode_oauth_state(state)
 
     token_url = "https://github.com/login/oauth/access_token"
     token_payload = {
@@ -287,4 +361,6 @@ async def github_callback(
         access_token=jwt_token,
         token_type="bearer",
         user=UserResponse.model_validate(user),
+        redirect_to=redirect_to,
+        role=role,
     )

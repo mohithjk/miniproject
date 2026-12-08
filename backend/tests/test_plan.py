@@ -324,3 +324,130 @@ async def test_plan_generation_failure_and_retry(client: AsyncClient, create_use
     assert success_plan.status_code == 200
     assert len(success_plan.json()["nodes"]) == 3
 
+
+STUDENT_TASK_PLAN_README = """# Student Task Management System
+
+## Overview
+A web-based application designed to help students organize academic activities, manage assignments, track deadlines and monitor daily progress.
+
+## Problem
+Students struggle to manage multiple assignments, academic deadlines and personal activities. The system provides a centralized platform to create, update, prioritize and track tasks.
+
+## Key Features
+- User registration and login
+- Create, edit and delete tasks
+- Set task priorities and deadlines
+- Categorize tasks based on subjects
+- Track pending and completed tasks
+- View task progress through a dashboard
+- Receive reminders for upcoming deadlines
+
+## Technology Stack
+- Frontend: HTML, CSS, JavaScript
+- Backend: Node.js and Express.js
+- Database: MySQL
+- Development tools: Visual Studio Code, Git and GitHub
+
+## Team Roles
+- Frontend Developer
+- Backend Developer
+- Database Developer
+- Security Developer
+- Testing and DevOps
+"""
+
+
+@pytest.mark.asyncio
+async def test_student_task_readme_generates_relevant_draft_plan_and_stays_unapproved(
+    client: AsyncClient,
+    create_user,
+    test_db: AsyncSession,
+):
+    """Plan generation must use the repo's README/summary, avoid CodeCanopy tasks, and remain draft."""
+    _, _, headers = await create_user(github_id=503, username="student_plan_owner")
+
+    # Create another unrelated project first to verify it stays unaffected
+    with patch("app.services.github.fetch_readme", new_callable=AsyncMock, return_value="# Other Repo\n\nSimple FastAPI service."), \
+         patch("app.services.github.fetch_file_tree", new_callable=AsyncMock, return_value=["app/main.py"]), \
+         patch("app.services.github.register_webhook", new_callable=AsyncMock, return_value={"id": 1}):
+        other_resp = await client.post(
+            "/projects",
+            json={"repo_owner": "otherorg", "repo_name": "other-repo", "owner_role": "backend"},
+            headers=headers,
+        )
+        assert other_resp.status_code == 201
+        other_id = other_resp.json()["id"]
+        assert (await client.post(f"/projects/{other_id}/plan/approve", headers=headers)).status_code == 200
+
+    # Connect Student Task repo initially empty, then update README and confirm summary
+    with patch("app.services.github.fetch_readme", new_callable=AsyncMock, return_value=None), \
+         patch("app.services.github.fetch_file_tree", new_callable=AsyncMock, return_value=[]), \
+         patch("app.services.github.register_webhook", new_callable=AsyncMock, return_value={"id": 2}):
+        create_resp = await client.post(
+            "/projects",
+            json={"repo_owner": "studentorg", "repo_name": "student-tasks", "owner_role": "backend"},
+            headers=headers,
+        )
+        assert create_resp.status_code == 201
+        project_id = create_resp.json()["id"]
+
+    with patch("app.services.github.fetch_readme", new_callable=AsyncMock, return_value=STUDENT_TASK_PLAN_README), \
+         patch("app.services.github.fetch_file_tree", new_callable=AsyncMock, return_value=["server.js", "public/app.js"]):
+        regen_resp = await client.post(
+            f"/projects/{project_id}/summary/regenerate",
+            json={"notes": ""},
+            headers=headers,
+        )
+        assert regen_resp.status_code == 200
+
+    # Confirming summary refreshes draft plan from confirmed summary without auto-approving
+    confirm_resp = await client.post(f"/projects/{project_id}/summary/confirm", headers=headers)
+    assert confirm_resp.status_code == 200
+
+    proj_resp = await client.get(f"/projects/{project_id}", headers=headers)
+    assert proj_resp.status_code == 200
+    assert proj_resp.json()["plan_status"] == "draft"
+    assert proj_resp.json()["summary_confirmed"] is True
+
+    plan_resp = await client.get(f"/projects/{project_id}/plan", headers=headers)
+    assert plan_resp.status_code == 200
+    nodes = plan_resp.json()["nodes"]
+    assert 8 <= len(nodes) <= 15
+
+    titles_lower = [n["title"].lower() for n in nodes]
+    combined_text = " ".join(
+        f"{n['title']} {n['description']} {n['done_criteria']} {' '.join(n['path_hints'])}"
+        for n in nodes
+    ).lower()
+
+    # Required Student Task Management System domain tasks
+    assert any("registration" in t and "login" in t for t in titles_lower)
+    assert any("create" in t and "delete" in t and "task" in t for t in titles_lower)
+    assert any("priorit" in t and "deadline" in t for t in titles_lower)
+    assert any("subject" in t or "categoriz" in t for t in titles_lower)
+    assert any("pending" in t and "completed" in t for t in titles_lower)
+    assert any("dashboard" in t or "progress" in t for t in titles_lower)
+    assert any("reminder" in t for t in titles_lower)
+
+    # Roles & dependencies
+    roles_present = {n["role"] for n in nodes}
+    assert {"backend", "security", "frontend", "devops"}.issubset(roles_present)
+    assert "ai_ml" not in roles_present
+
+    node_by_key = {n["key"]: n for n in nodes}
+    assert node_by_key["n1"]["depends_on"] == []
+    assert any(len(n["depends_on"]) > 0 for n in nodes if n["key"] != "n1")
+    dashboard_node = next(n for n in nodes if "dashboard" in n["title"].lower())
+    assert len(dashboard_node["depends_on"]) >= 1
+    reminder_node = next(n for n in nodes if "reminder" in n["title"].lower())
+    assert len(reminder_node["depends_on"]) >= 1
+
+    # Must NEVER contain unrelated CodeCanopy-specific stub tasks
+    for forbidden in ("fastapi", "docker", "github oauth", "interactive tree ui"):
+        assert forbidden not in combined_text
+
+    # Unrelated project remains approved and untouched
+    other_proj = await test_db.get(Project, other_id)
+    assert other_proj.plan_status == "approved"
+
+

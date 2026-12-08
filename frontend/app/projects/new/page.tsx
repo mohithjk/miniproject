@@ -7,7 +7,7 @@ import { ArrowLeft, Github, Sprout } from "lucide-react";
 import { Brand } from "@/components/Brand";
 import { ConnectStepper } from "@/components/ConnectStepper";
 import { RoleSelect } from "@/components/RoleSelect";
-import { api, useMockData } from "@/lib/api";
+import { api } from "@/lib/api";
 import { getCurrentUser } from "@/lib/auth";
 import type { Role } from "@/lib/types";
 
@@ -42,7 +42,7 @@ export default function ConnectRepositoryPage() {
     setConnecting(true);
     try {
       const project = await api.createProject(parts[0], parts[1], role);
-      router.push(`/projects/${project.id}/${useMockData ? "summary" : "plan"}`);
+      router.push(`/projects/${project.id}/summary`);
     } catch (connectError: unknown) {
       setConnecting(false);
       setError(connectError instanceof Error ? connectError.message : "Could not connect this repository.");
@@ -67,12 +67,8 @@ export default function ConnectRepositoryPage() {
             <div aria-live="polite" className="reading-state">
               <span className="reading-icon"><Sprout aria-hidden="true" size={26} /></span>
               <span className="spinner reading-spinner" />
-              <h1>{useMockData ? "AI is reading your README..." : "Connecting your repository..."}</h1>
-              <p>
-                {useMockData
-                  ? "We're connecting your repository and preparing a first draft of the work tree."
-                  : "The backend is connecting your repository and preparing an AI-generated work tree."}
-              </p>
+              <h1>AI is reading your README...</h1>
+              <p>We&apos;re connecting your repository and preparing a first draft of the work tree.</p>
             </div>
           ) : (
             <>

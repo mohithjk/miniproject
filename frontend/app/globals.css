@@ -167,7 +167,6 @@ textarea:focus-visible {
 }
 
 .tree-illustration {
-  aspect-ratio: 560 / 312;
   height: auto;
   margin: auto -35px 0;
   max-height: 330px;

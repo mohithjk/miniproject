@@ -1,272 +1,395 @@
-"""Project invitations and invitation acceptance endpoints."""
-import secrets
-from datetime import datetime, timedelta, timezone
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from datetime import datetime, timedelta, timezone
+from secrets import token_urlsafe
+
+from fastapi import APIRouter, Body, Depends, HTTPException, status
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.auth import get_current_user, require_member
+from app.auth import get_current_user
 from app.db import get_db
-from app.models import Event, Member, Project, ProjectInvite, ShareLink, User
+from app.models import Event, Invite, Member, Project, ShareLink, User
 from app.schemas import (
     InviteAcceptRequest,
-    InviteDetailsResponse,
-    InviteProjectResponse,
+    InviteAcceptResponse,
+    InviteCreate,
+    InviteDetailResponse,
+    InviteProjectInfo,
+    InviteResponse,
     MemberResponse,
-    ProjectInviteCreate,
-    ProjectInviteResponse,
 )
 
 router = APIRouter(tags=["invites"])
-_EXPIRATION = {
-    "24h": timedelta(hours=24),
-    "7d": timedelta(days=7),
-    "30d": timedelta(days=30),
-}
-_MAX_PROJECT_MEMBERS = 8
 
 
-def _as_utc(value: datetime) -> datetime:
-    return value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value.astimezone(timezone.utc)
+def get_expiry(value: str) -> datetime:
+    durations = {
+        "24h": timedelta(hours=24),
+        "7d": timedelta(days=7),
+        "30d": timedelta(days=30),
+    }
+    if value not in durations:
+        raise HTTPException(status_code=400, detail="Invalid expiry duration")
+    return datetime.now(timezone.utc) + durations[value]
 
 
-def _invite_response(invite: ProjectInvite, invited_by: User) -> ProjectInviteResponse:
-    is_expired = _as_utc(invite.expires_at) <= datetime.now(timezone.utc)
-    is_used_up = invite.max_uses is not None and invite.uses_count >= invite.max_uses
-    state = invite.status
-    if state == "pending" and is_expired:
-        state = "expired"
-    elif state == "pending" and is_used_up:
-        state = "accepted"
-    return ProjectInviteResponse(
-        id=invite.id,
-        project_id=invite.project_id,
-        type=invite.type,
-        github_username=invite.github_username,
-        role=invite.role,
-        token=invite.token,
-        status=state,
-        created_at=invite.created_at,
-        expires_at=invite.expires_at,
-        max_uses=invite.max_uses,
-        uses_count=invite.uses_count,
-        invited_by_username=invited_by.username,
-        avatar_url=invited_by.avatar_url,
-        last_sent_at=invite.last_sent_at,
-    )
+def _as_utc(dt: datetime) -> datetime:
+    if dt.tzinfo is None:
+        return dt.replace(tzinfo=timezone.utc)
+    return dt
 
 
-async def _get_active_invite(db: AsyncSession, token: str, *, lock: bool = False) -> ProjectInvite:
-    stmt = select(ProjectInvite).where(ProjectInvite.token == token)
-    if lock:
-        stmt = stmt.with_for_update()
-    invite = (await db.execute(stmt)).scalar_one_or_none()
-    if not invite:
-        raise HTTPException(status_code=404, detail="Invite link not found or expired")
+def _effective_status(invite: Invite) -> str:
+    if invite.status == "pending":
+        if _as_utc(invite.expires_at) <= datetime.now(timezone.utc):
+            return "expired"
+        if invite.max_uses is not None and invite.uses_count >= invite.max_uses:
+            return "expired"
+    return invite.status
+
+
+async def format_invite(invite: Invite, db: AsyncSession) -> dict:
+    inviter = await db.get(User, invite.invited_by_id)
+
+    return {
+        "id": invite.id,
+        "project_id": invite.project_id,
+        "type": invite.type,
+        "github_username": invite.github_username,
+        "role": invite.role,
+        "token": invite.token,
+        "status": _effective_status(invite),
+        "created_at": invite.created_at,
+        "expires_at": invite.expires_at,
+        "max_uses": invite.max_uses,
+        "uses_count": invite.uses_count,
+        "invited_by_username": inviter.username if inviter else "Unknown",
+        "avatar_url": getattr(inviter, "avatar_url", None),
+        "last_sent_at": invite.last_sent_at,
+    }
+
+
+async def get_owned_project(project_id: int, user: User, db: AsyncSession) -> Project:
+    project = await db.get(Project, project_id)
+
+    if not project:
+        raise HTTPException(status_code=404, detail="Project not found")
+
+    if project.owner_id != user.id:
+        raise HTTPException(status_code=403, detail="Only the project owner can manage invitations")
+
+    return project
+
+
+async def ensure_invite_active(invite: Invite, db: AsyncSession) -> None:
     if invite.status != "pending":
-        raise HTTPException(status_code=410, detail="This invite link is no longer active")
+        raise HTTPException(status_code=410, detail="Invitation is no longer active")
+
     if _as_utc(invite.expires_at) <= datetime.now(timezone.utc):
         invite.status = "expired"
         await db.commit()
-        raise HTTPException(status_code=410, detail="This invite link has expired")
+        raise HTTPException(status_code=410, detail="Invitation has expired")
+
     if invite.max_uses is not None and invite.uses_count >= invite.max_uses:
-        invite.status = "accepted"
+        invite.status = "expired"
         await db.commit()
-        raise HTTPException(status_code=410, detail="This invite link has reached its maximum number of uses")
-    return invite
+        raise HTTPException(status_code=410, detail="Invitation has reached its usage limit")
 
 
-@router.get("/projects/{id}/invites", response_model=list[ProjectInviteResponse])
-async def list_project_invites(
-    id: int,
-    project: Project = Depends(require_member),
+@router.get("/projects/{project_id}/invites", response_model=list[InviteResponse])
+async def list_invites(
+    project_id: int,
+    current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    rows = (
-        await db.execute(
-            select(ProjectInvite, User)
-            .join(User, ProjectInvite.invited_by_id == User.id)
-            .where(ProjectInvite.project_id == project.id)
-            .order_by(ProjectInvite.id.desc())
-        )
-    ).all()
-    return [_invite_response(invite, user) for invite, user in rows]
+    await get_owned_project(project_id, current_user, db)
+
+    result = await db.execute(
+        select(Invite)
+        .where(Invite.project_id == project_id)
+        .order_by(Invite.created_at.desc())
+    )
+    invites = result.scalars().all()
+
+    return [await format_invite(invite, db) for invite in invites]
 
 
 @router.post(
-    "/projects/{id}/invites",
-    response_model=ProjectInviteResponse,
+    "/projects/{project_id}/invites",
+    response_model=InviteResponse,
     status_code=status.HTTP_201_CREATED,
 )
-async def create_project_invite(
-    id: int,
-    body: ProjectInviteCreate,
+async def create_invite(
+    project_id: int,
+    body: InviteCreate,
     current_user: User = Depends(get_current_user),
-    project: Project = Depends(require_member),
     db: AsyncSession = Depends(get_db),
 ):
-    if body.type != "mentor":
-        member_count = await db.scalar(select(func.count(Member.id)).where(Member.project_id == project.id))
-        if member_count is not None and member_count >= _MAX_PROJECT_MEMBERS:
-            raise HTTPException(status_code=400, detail="This project has reached its maximum of 8 members")
+    await get_owned_project(project_id, current_user, db)
 
+    invite_type = body.type.value
     username = body.github_username.strip().lstrip("@") if body.github_username else None
-    if username:
-        if body.type != "username":
-            raise HTTPException(status_code=400, detail="GitHub username is only valid for username invitations")
-        existing_member = await db.scalar(
-            select(Member.id)
-            .join(User, Member.user_id == User.id)
-            .where(Member.project_id == project.id, func.lower(User.username) == username.lower())
-        )
-        if existing_member is not None:
-            raise HTTPException(status_code=400, detail=f"@{username} is already a member of this project")
-        existing_invite = await db.scalar(
-            select(ProjectInvite.id).where(
-                ProjectInvite.project_id == project.id,
-                ProjectInvite.type == "username",
-                func.lower(ProjectInvite.github_username) == username.lower(),
-                ProjectInvite.status == "pending",
+
+    if invite_type == "username" and not username:
+        raise HTTPException(status_code=400, detail="GitHub username is required")
+
+    if invite_type != "username":
+        username = None
+
+    if invite_type == "mentor" and body.role is not None:
+        raise HTTPException(status_code=400, detail="Mentor invitations are view-only")
+
+    if body.max_uses is not None and not 1 <= body.max_uses <= 8:
+        raise HTTPException(status_code=400, detail="Maximum uses must be between 1 and 8")
+
+    if invite_type == "username":
+        result = await db.execute(
+            select(Invite).where(
+                Invite.project_id == project_id,
+                func.lower(Invite.github_username) == username.lower(),
+                Invite.status == "pending",
             )
         )
-        if existing_invite is not None:
-            raise HTTPException(status_code=400, detail=f"An invite has already been created for @{username}")
+        for existing_invite in result.scalars().all():
+            if _effective_status(existing_invite) == "expired":
+                existing_invite.status = "expired"
+            else:
+                raise HTTPException(status_code=409, detail="A pending invitation already exists")
 
-    token = secrets.token_urlsafe(32)
     now = datetime.now(timezone.utc)
-    max_uses = 1 if body.type == "username" else (None if body.type == "mentor" else body.max_uses)
-    invite = ProjectInvite(
-        project_id=project.id,
+    expiry = "30d" if invite_type == "mentor" else body.expires_in
+    token = token_urlsafe(32)
+
+    invite = Invite(
+        project_id=project_id,
         invited_by_id=current_user.id,
-        type=body.type,
+        type=invite_type,
         github_username=username,
         role=body.role.value if body.role else None,
         token=token,
         status="pending",
-        expires_at=now + _EXPIRATION[body.expires_in],
-        max_uses=max_uses,
+        created_at=now,
+        expires_at=get_expiry(expiry),
+        max_uses=1 if invite_type == "username" else (
+            None if invite_type == "mentor" else body.max_uses
+        ),
         uses_count=0,
+        last_sent_at=now if invite_type == "username" else None,
     )
+
     db.add(invite)
-    if body.type == "mentor":
-        db.add(ShareLink(project_id=project.id, token=token, revoked=False))
+    if invite_type == "mentor":
+        db.add(
+            ShareLink(
+                project_id=project_id,
+                token=token,
+                revoked=False,
+            )
+        )
     db.add(
         Event(
-            project_id=project.id,
-            type="project_invite_created",
-            payload={"invite_type": body.type, "created_by": current_user.id},
+            project_id=project_id,
+            type="invite_created",
+            payload={"invite_type": invite_type, "created_by": current_user.id},
         )
     )
     await db.commit()
     await db.refresh(invite)
-    return _invite_response(invite, current_user)
+
+    return await format_invite(invite, db)
 
 
-@router.get("/invites/{token}", response_model=InviteDetailsResponse)
+@router.get("/invites/{token}", response_model=InviteDetailResponse)
 async def get_invite(
     token: str,
     db: AsyncSession = Depends(get_db),
 ):
-    invite = await _get_active_invite(db, token)
-    project = await db.get(Project, invite.project_id)
-    invited_by = await db.get(User, invite.invited_by_id)
-    if not project or not invited_by:
-        raise HTTPException(status_code=404, detail="Invitation is no longer available")
-    return InviteDetailsResponse(
-        invite=_invite_response(invite, invited_by),
-        project=InviteProjectResponse.model_validate(project),
-        invited_by=invited_by.username,
+    result = await db.execute(
+        select(Invite).where(Invite.token == token)
     )
+    invite = result.scalar_one_or_none()
 
+    if not invite:
+        raise HTTPException(status_code=404, detail="Invitation not found")
 
-@router.post("/invites/{token}/accept")
-async def accept_invite(
-    token: str,
-    body: InviteAcceptRequest,
-    current_user: User = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db),
-):
-    invite = await _get_active_invite(db, token, lock=True)
+    await ensure_invite_active(invite, db)
+
     if invite.type == "mentor":
-        raise HTTPException(status_code=400, detail="Mentor invitations provide read-only access and cannot be accepted as a member")
-    if invite.github_username and invite.github_username.casefold() != current_user.username.casefold():
-        raise HTTPException(
-            status_code=403,
-            detail=f"Please sign in with that account: @{invite.github_username}",
+        share_res = await db.execute(
+            select(ShareLink).where(
+                ShareLink.project_id == invite.project_id,
+                ShareLink.token == invite.token,
+            )
         )
+        share_link = share_res.scalar_one_or_none()
+        if share_link and share_link.revoked:
+            invite.status = "revoked"
+            await db.commit()
+            raise HTTPException(status_code=410, detail="Invitation is no longer active")
+        if not share_link:
+            db.add(
+                ShareLink(
+                    project_id=invite.project_id,
+                    token=invite.token,
+                    revoked=False,
+                )
+            )
+            await db.commit()
 
     project = await db.get(Project, invite.project_id)
     if not project:
         raise HTTPException(status_code=404, detail="Project not found")
-    existing = await db.scalar(
-        select(Member.id).where(Member.project_id == project.id, Member.user_id == current_user.id)
+
+    invite_data = await format_invite(invite, db)
+
+    return InviteDetailResponse(
+        invite=InviteResponse(**invite_data),
+        project=InviteProjectInfo.model_validate(project),
+        invited_by=invite_data["invited_by_username"],
     )
-    if existing is not None:
-        raise HTTPException(status_code=400, detail="You are already in this project")
 
-    member_count = await db.scalar(select(func.count(Member.id)).where(Member.project_id == project.id))
-    if member_count is not None and member_count >= _MAX_PROJECT_MEMBERS:
-        raise HTTPException(status_code=400, detail="This project has reached its maximum of 8 members")
 
-    role = invite.role or (body.role.value if body.role else "frontend")
-    member = Member(project_id=project.id, user_id=current_user.id, role=role)
-    db.add(member)
-    invite.uses_count += 1
-    if invite.type == "username" or (invite.max_uses is not None and invite.uses_count >= invite.max_uses):
-        invite.status = "accepted"
-    db.add(
-        Event(
-            project_id=project.id,
-            type="member_joined",
-            payload={"user_id": current_user.id, "role": role, "invite_id": invite.id},
+@router.post("/invites/{token}/accept", response_model=InviteAcceptResponse)
+async def accept_invite(
+    token: str,
+    body: InviteAcceptRequest = Body(default_factory=InviteAcceptRequest),
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    result = await db.execute(
+        select(Invite).where(Invite.token == token)
+    )
+    invite = result.scalar_one_or_none()
+
+    if not invite:
+        raise HTTPException(status_code=404, detail="Invitation not found")
+
+    await ensure_invite_active(invite, db)
+
+    if invite.type == "mentor":
+        raise HTTPException(status_code=400, detail="Mentor invitations are view-only")
+
+    if invite.type == "username":
+        username = (current_user.username or "").lower()
+        invited_username = (invite.github_username or "").lower()
+
+        if username != invited_username:
+            raise HTTPException(
+                status_code=403,
+                detail=f"This invite was sent to @{invite.github_username}. Please sign in with that account.",
+            )
+
+    project = await db.get(Project, invite.project_id)
+    if not project:
+        raise HTTPException(status_code=404, detail="Project not found")
+
+    existing = await db.execute(
+        select(Member).where(
+            Member.project_id == invite.project_id,
+            Member.user_id == current_user.id,
         )
     )
+
+    if existing.scalar_one_or_none():
+        raise HTTPException(status_code=409, detail="You're already in this project.")
+
+    role = (body.role.value if body.role else None) or invite.role
+
+    valid_roles = {"frontend", "backend", "ai_ml", "security", "devops"}
+    if role not in valid_roles:
+        raise HTTPException(status_code=400, detail="A valid project role is required")
+
+    member = Member(
+        project_id=invite.project_id,
+        user_id=current_user.id,
+        role=role,
+    )
+
+    db.add(member)
+    invite.uses_count += 1
+
+    if invite.type == "username" or (
+        invite.max_uses is not None and invite.uses_count >= invite.max_uses
+    ):
+        invite.status = "accepted"
+
+    db.add(
+        Event(
+            project_id=invite.project_id,
+            type="member_joined",
+            payload={
+                "user_id": current_user.id,
+                "role": role,
+                "joined_via_invite": invite.id,
+            },
+        )
+    )
+
     await db.commit()
     await db.refresh(member)
-    return {
-        "project": InviteProjectResponse.model_validate(project),
-        "member": MemberResponse(
+
+    return InviteAcceptResponse(
+        project=InviteProjectInfo.model_validate(project),
+        member=MemberResponse(
             id=member.id,
             project_id=member.project_id,
             user_id=member.user_id,
             role=member.role,
             username=current_user.username,
         ),
-    }
+        is_mentor=False,
+    )
 
 
-@router.post("/invites/{invite_id}/revoke", response_model=ProjectInviteResponse)
+@router.post("/invites/{invite_id}/revoke", response_model=InviteResponse)
 async def revoke_invite(
     invite_id: int,
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    invite = await db.get(ProjectInvite, invite_id)
+    invite = await db.get(Invite, invite_id)
+
     if not invite:
-        raise HTTPException(status_code=404, detail="Invite not found")
-    project = await db.get(Project, invite.project_id)
-    if not project:
-        raise HTTPException(status_code=404, detail="Project not found")
-    is_member = project.owner_id == current_user.id or await db.scalar(
-        select(Member.id).where(Member.project_id == project.id, Member.user_id == current_user.id)
-    ) is not None
-    if not is_member:
-        raise HTTPException(status_code=403, detail="You must be a project member to revoke this invite")
+        raise HTTPException(status_code=404, detail="Invitation not found")
+
+    await get_owned_project(invite.project_id, current_user, db)
+
+    if invite.status != "pending":
+        raise HTTPException(status_code=400, detail="Only pending invitations can be revoked")
 
     invite.status = "revoked"
     if invite.type == "mentor":
-        share_link = await db.scalar(select(ShareLink).where(ShareLink.token == invite.token))
-        if share_link:
-            share_link.revoked = True
-    db.add(
-        Event(
-            project_id=project.id,
-            type="project_invite_revoked",
-            payload={"invite_id": invite.id, "revoked_by": current_user.id},
+        share_res = await db.execute(
+            select(ShareLink).where(
+                ShareLink.project_id == invite.project_id,
+                ShareLink.token == invite.token,
+            )
         )
-    )
+        for share_link in share_res.scalars().all():
+            share_link.revoked = True
+
     await db.commit()
     await db.refresh(invite)
-    invited_by = await db.get(User, invite.invited_by_id)
-    return _invite_response(invite, invited_by or current_user)
+
+    return await format_invite(invite, db)
+
+
+@router.post("/invites/{invite_id}/resend", response_model=InviteResponse)
+async def resend_invite(
+    invite_id: int,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    invite = await db.get(Invite, invite_id)
+
+    if not invite:
+        raise HTTPException(status_code=404, detail="Invitation not found")
+
+    await get_owned_project(invite.project_id, current_user, db)
+    await ensure_invite_active(invite, db)
+
+    invite.last_sent_at = datetime.now(timezone.utc)
+    await db.commit()
+    await db.refresh(invite)
+
+    return await format_invite(invite, db)

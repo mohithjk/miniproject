@@ -1,4 +1,5 @@
 import { api, useMockData } from "@/lib/api";
+import { isSafeInternalRedirect } from "@/lib/safety";
 import { clearSession, getSessionUser } from "@/lib/session";
 import { mockUser } from "@/lib/mocks";
 import type { User } from "@/lib/types";
@@ -7,19 +8,6 @@ const MOCK_USER_KEY = "codecanopy.mock-user";
 const LAST_ROLE_KEY = "codecanopy.last-role";
 
 export type UserRole = "student" | "mentor";
-
-const OAUTH_STATE_KEY = "codecanopy.oauth-state";
-const OAUTH_REDIRECT_KEY = "codecanopy.oauth-redirect";
-
-function safeInternalRedirect(value?: string): string | undefined {
-  if (!value || !value.startsWith("/") || value.startsWith("//") || value.includes("\\")) {
-    return undefined;
-  }
-  const resolved = new URL(value, window.location.origin);
-  return resolved.origin === window.location.origin
-    ? `${resolved.pathname}${resolved.search}${resolved.hash}`
-    : undefined;
-}
 
 export type CurrentUser = {
   name: string;
@@ -46,6 +34,7 @@ export async function signInWithGitHub(
   customUsername?: string
 ) {
   saveChosenRole(role);
+  const safeRedirect = isSafeInternalRedirect(redirectTo) ? redirectTo.trim() : undefined;
 
   if (useMockData) {
     // Wait long enough for the login button's Connecting state to be visible.
@@ -59,27 +48,13 @@ export async function signInWithGitHub(
       role,
     };
     window.localStorage.setItem(MOCK_USER_KEY, JSON.stringify(fakeUser));
-    window.location.assign(redirectTo || "/dashboard");
+    window.location.assign(safeRedirect || "/dashboard");
     return;
   }
 
-  const state = crypto.randomUUID();
-  const internalRedirect = safeInternalRedirect(redirectTo);
-  window.sessionStorage.setItem(OAUTH_STATE_KEY, state);
-  if (internalRedirect) window.sessionStorage.setItem(OAUTH_REDIRECT_KEY, internalRedirect);
-  else window.sessionStorage.removeItem(OAUTH_REDIRECT_KEY);
-  window.location.assign(api.githubLoginUrl(role, state));
-}
-
-export function consumeOAuthReturn(state: string | null): { valid: boolean; redirect?: string } {
-  const expectedState = window.sessionStorage.getItem(OAUTH_STATE_KEY);
-  const isValid = Boolean(state && expectedState && state === expectedState);
-  const redirect = isValid
-    ? safeInternalRedirect(window.sessionStorage.getItem(OAUTH_REDIRECT_KEY) ?? undefined)
-    : undefined;
-  window.sessionStorage.removeItem(OAUTH_STATE_KEY);
-  window.sessionStorage.removeItem(OAUTH_REDIRECT_KEY);
-  return { valid: isValid, redirect };
+  // Real GitHub OAuth remains available when NEXT_PUBLIC_USE_MOCK is false.
+  // Pass chosen role and validated redirect so backend preserves them in signed OAuth state.
+  window.location.assign(api.githubLoginUrl(role, safeRedirect));
 }
 
 export function getCurrentUser(): CurrentUser | null {

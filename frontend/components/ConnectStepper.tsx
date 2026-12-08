@@ -1,7 +1,6 @@
 "use client";
 
 import { Check } from "lucide-react";
-import { useMockData } from "@/lib/api";
 
 export type FlowStep = "connect" | "summary" | "plan" | "members";
 
@@ -17,15 +16,12 @@ const STEPS: { key: FlowStep; label: string; number: number }[] = [
 ];
 
 export function ConnectStepper({ currentStep }: ConnectStepperProps) {
-  const steps = useMockData
-    ? STEPS
-    : STEPS.filter((step) => step.key !== "summary").map((step, index) => ({ ...step, number: index + 1 }));
-  const currentIndex = steps.findIndex((s) => s.key === currentStep);
+  const currentIndex = STEPS.findIndex((s) => s.key === currentStep);
 
   return (
     <nav aria-label="Project setup progress" className="connect-stepper-container">
       <ol className="connect-stepper">
-        {steps.map((step, index) => {
+        {STEPS.map((step, index) => {
           const isDone = index < currentIndex;
           const isCurrent = index === currentIndex;
 
@@ -47,7 +43,7 @@ export function ConnectStepper({ currentStep }: ConnectStepperProps) {
                 )}
               </div>
               <span className="stepper-label">{step.label}</span>
-              {index < steps.length - 1 && (
+              {index < STEPS.length - 1 && (
                 <div
                   aria-hidden="true"
                   className={`stepper-connector ${index < currentIndex ? "connector-done" : ""}`}

@@ -5,7 +5,8 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Brand } from "@/components/Brand";
 import { api } from "@/lib/api";
-import { consumeOAuthReturn } from "@/lib/auth";
+import { saveChosenRole } from "@/lib/auth";
+import { isSafeInternalRedirect } from "@/lib/safety";
 import { saveSession } from "@/lib/session";
 
 export default function AuthCallbackPage() {
@@ -19,26 +20,21 @@ export default function AuthCallbackPage() {
 
     const searchParams = new URLSearchParams(window.location.search);
     const code = searchParams.get("code");
-    const oauthError = searchParams.get("error_description");
-    const oauthReturn = consumeOAuthReturn(searchParams.get("state"));
+    const state = searchParams.get("state");
     window.history.replaceState({}, document.title, window.location.pathname);
-    if (oauthError) {
-      setError(oauthError);
-      return;
-    }
-    if (!oauthReturn.valid) {
-      setError("GitHub sign-in could not be verified. Please try again.");
-      return;
-    }
     if (!code) {
-      setError("GitHub did not return a sign-in code.");
+      setError(searchParams.get("error_description") || "GitHub did not return a sign-in code.");
       return;
     }
 
-    api.exchangeGithubCode(code)
-      .then(({ access_token, user }) => {
+    api.exchangeGithubCode(code, state)
+      .then(({ access_token, user, redirect_to, role }) => {
         saveSession(access_token, user);
-        router.replace(oauthReturn.redirect || "/dashboard");
+        if (role === "student" || role === "mentor") {
+          saveChosenRole(role);
+        }
+        const target = isSafeInternalRedirect(redirect_to) ? redirect_to.trim() : "/dashboard";
+        router.replace(target);
       })
       .catch((callbackError: unknown) => {
         setError(callbackError instanceof Error ? callbackError.message : "Could not finish GitHub sign-in.");
