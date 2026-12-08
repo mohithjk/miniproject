@@ -136,9 +136,9 @@ async def test_node_confirm_permissions_and_status(client: AsyncClient, create_u
         )
         project_id = resp.json()["id"]
 
-    # Join member and other_member
-    await client.post(f"/projects/{project_id}/members", json={"role": "frontend"}, headers=member_headers)
-    await client.post(f"/projects/{project_id}/members", json={"role": "devops"}, headers=other_headers)
+    # Add member and other_member via owner
+    await client.post(f"/projects/{project_id}/members", json={"role": "frontend", "user_id": member.id}, headers=owner_headers)
+    await client.post(f"/projects/{project_id}/members", json={"role": "devops", "user_id": other_member.id}, headers=owner_headers)
 
     # Approve plan
     await client.post(f"/projects/{project_id}/plan/approve", headers=owner_headers)

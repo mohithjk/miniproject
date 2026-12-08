@@ -240,8 +240,17 @@ async def test_node_confirm_and_detail_endpoints(client: AsyncClient, create_use
 
 @pytest.mark.asyncio
 async def test_notifications_endpoints(client: AsyncClient, create_user, test_db: AsyncSession):
-    """Test GET /notifications and POST /notifications/{id}/read."""
+    """Test GET /notifications, POST /notifications/{id}/read, persistence, and isolation."""
     user, _, headers = await create_user(github_id=806, username="notif_user")
+    _, _, other_headers = await create_user(github_id=807, username="other_notif_user")
+
+    # Unauthenticated access rejected
+    assert (await client.get("/notifications")).status_code == 401
+
+    # Fresh user has empty notifications list
+    empty_resp = await client.get("/notifications", headers=other_headers)
+    assert empty_resp.status_code == 200
+    assert empty_resp.json() == []
 
     # Seed notification
     notif = Notification(
@@ -262,10 +271,19 @@ async def test_notifications_endpoints(client: AsyncClient, create_user, test_db
     assert items[0]["id"] == notif.id
     assert items[0]["is_read"] is False
 
+    # Other user cannot mark someone else's notification read (403) or see it
+    assert (await client.post(f"/notifications/{notif.id}/read", headers=other_headers)).status_code == 403
+    assert (await client.post("/notifications/999999/read", headers=headers)).status_code == 404
+
     # 2. POST /notifications/{id}/read
     read_resp = await client.post(f"/notifications/{notif.id}/read", headers=headers)
     assert read_resp.status_code == 200
     assert read_resp.json()["is_read"] is True
+
+    # 3. Persisted across subsequent GET /notifications refresh
+    refreshed_resp = await client.get("/notifications", headers=headers)
+    assert refreshed_resp.status_code == 200
+    assert refreshed_resp.json()[0]["is_read"] is True
 
     await test_db.refresh(notif)
     assert notif.is_read is True

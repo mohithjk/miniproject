@@ -60,12 +60,21 @@ async def test_create_and_view_share_link(client: AsyncClient, create_user):
     assert "webhook_secret" not in raw_text
     assert "gh_token" not in raw_text
     assert "email" not in raw_text
+    assert "readme_text" not in raw_text
+    assert "commits" not in raw_text
+    assert "owner_id" not in view_data["project"]
+    assert set(view_data["project"].keys()) == {"id", "repo_owner", "repo_name", "plan_status", "status"}
 
 
 @pytest.mark.asyncio
 async def test_revoke_share_link(client: AsyncClient, create_user):
-    """Revoking a share link causes GET /view/{token} to return 404."""
+    """Revoking a share link (specific or all) causes GET /view/{token} to return 404."""
     project_id, headers, _ = await _setup_project_with_tree(client, create_user)
+    _, _, outsider_headers = await create_user(github_id=902, username="share_outsider")
+
+    # Non-members cannot create or revoke share links
+    assert (await client.post(f"/projects/{project_id}/share", headers=outsider_headers)).status_code == 403
+    assert (await client.delete(f"/projects/{project_id}/share", headers=outsider_headers)).status_code == 403
 
     # Create link
     share_resp = await client.post(f"/projects/{project_id}/share", headers=headers)
@@ -82,6 +91,14 @@ async def test_revoke_share_link(client: AsyncClient, create_user):
     dead_resp = await client.get(f"/view/{token}")
     assert dead_resp.status_code == 404
     assert "revoked" in dead_resp.json()["detail"]
+
+    # Create two links and revoke all without ?token
+    t1 = (await client.post(f"/projects/{project_id}/share", headers=headers)).json()["token"]
+    t2 = (await client.post(f"/projects/{project_id}/share", headers=headers)).json()["token"]
+    revoke_all = await client.delete(f"/projects/{project_id}/share", headers=headers)
+    assert revoke_all.status_code == 200
+    assert (await client.get(f"/view/{t1}")).status_code == 404
+    assert (await client.get(f"/view/{t2}")).status_code == 404
 
 
 @pytest.mark.asyncio

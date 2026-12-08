@@ -1,3 +1,4 @@
+from urllib.parse import parse_qs, urlparse
 from unittest.mock import AsyncMock, patch
 
 import pytest
@@ -81,3 +82,65 @@ async def test_protected_route_with_invalid_token(client: AsyncClient):
     headers = {"Authorization": "Bearer invalid.jwt.token"}
     response = await client.get("/projects/1", headers=headers)
     assert response.status_code == 401
+
+
+@pytest.mark.asyncio
+async def test_github_oauth_preserves_safe_invite_redirect_and_role(client: AsyncClient):
+    """Signed OAuth state round-trips safe /invite/{token} redirects and chosen role."""
+    login_resp = await client.get(
+        "/auth/github/login?role=student&redirect=%2Finvite%2Fabc-token-123",
+        follow_redirects=False,
+    )
+    assert login_resp.status_code in (302, 307)
+    location = login_resp.headers["location"]
+    parsed = urlparse(location)
+    query = parse_qs(parsed.query)
+    assert "state" in query
+    state = query["state"][0]
+
+    mock_client = AsyncMock()
+    mock_client.post.return_value = Response(
+        200, json={"access_token": "gho_mock_access_token_456", "token_type": "bearer"}
+    )
+    mock_client.get.return_value = Response(
+        200,
+        json={"id": 99991, "login": "invited_dev", "avatar_url": "https://avatars.githubusercontent.com/u/99991"},
+    )
+    mock_client.__aenter__.return_value = mock_client
+    mock_client.__aexit__.return_value = None
+
+    with patch("app.auth.httpx.AsyncClient", return_value=mock_client):
+        cb_resp = await client.get(f"/auth/github/callback?code=gh_code_xyz&state={state}")
+        assert cb_resp.status_code == 200
+        data = cb_resp.json()
+        assert data["redirect_to"] == "/invite/abc-token-123"
+        assert data["role"] == "student"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "unsafe_redirect",
+    [
+        "https://evil.example/steal",
+        "//evil.example/steal",
+        "/\\evil.example",
+        "javascript:alert(1)",
+    ],
+)
+async def test_github_oauth_rejects_unsafe_redirects(client: AsyncClient, unsafe_redirect: str):
+    """GET /auth/github/login must reject external or malformed redirect URLs."""
+    resp = await client.get(
+        "/auth/github/login",
+        params={"role": "student", "redirect": unsafe_redirect},
+        follow_redirects=False,
+    )
+    assert resp.status_code == 400
+    assert "Invalid redirect URL" in resp.json()["detail"]
+
+
+@pytest.mark.asyncio
+async def test_github_callback_rejects_tampered_state(client: AsyncClient):
+    """GET /auth/github/callback must reject invalid or tampered OAuth state."""
+    resp = await client.get("/auth/github/callback?code=gh_code_xyz&state=tampered.jwt.state")
+    assert resp.status_code == 400
+    assert "OAuth state" in resp.json()["detail"]

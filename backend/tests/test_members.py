@@ -36,21 +36,28 @@ async def test_members_list_and_role_management(client: AsyncClient, create_user
 
     project_id = await _create_test_project(client, owner_headers)
 
-    # 1. Join project
-    join_resp = await client.post(
+    # 1. Outsider cannot self-join without invitation; owner can add members
+    unauth_resp = await client.post(
         f"/projects/{project_id}/members",
         json={"role": "frontend"},
         headers=m1_headers,
+    )
+    assert unauth_resp.status_code == 403
+
+    join_resp = await client.post(
+        f"/projects/{project_id}/members",
+        json={"role": "frontend", "user_id": m1.id},
+        headers=owner_headers,
     )
     assert join_resp.status_code == 201
     assert join_resp.json()["role"] == "frontend"
     assert join_resp.json()["username"] == "dev_frontend"
 
-    # Add second member
+    # Add second member via owner
     join_resp2 = await client.post(
         f"/projects/{project_id}/members",
-        json={"role": "devops"},
-        headers=m2_headers,
+        json={"role": "devops", "user_id": m2.id},
+        headers=owner_headers,
     )
     assert join_resp2.status_code == 201
 
@@ -116,7 +123,10 @@ async def test_members_list_and_role_management(client: AsyncClient, create_user
         headers=owner_headers,
     )
     assert del_success.status_code == 200
+    assert del_success.json()["success"] is True
     assert del_success.json()["status"] == "removed"
+    assert del_success.json()["user_id"] == m2.id
+    assert del_success.json()["project_id"] == project_id
 
     # Verify member is gone
     list_after = await client.get(f"/projects/{project_id}/members", headers=owner_headers)
@@ -130,11 +140,11 @@ async def test_node_auto_owner_assignment_and_manual_update(client: AsyncClient,
 
     project_id = await _create_test_project(client, owner_headers)
 
-    # Join frontend user
+    # Add frontend user via owner
     await client.post(
         f"/projects/{project_id}/members",
-        json={"role": "frontend"},
-        headers=fe_headers,
+        json={"role": "frontend", "user_id": frontend_user.id},
+        headers=owner_headers,
     )
 
     # Put a draft plan with root node (backend) and child node (frontend)
