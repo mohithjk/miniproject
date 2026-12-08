@@ -42,7 +42,7 @@ export default function ConnectRepositoryPage() {
     setConnecting(true);
     try {
       const project = await api.createProject(parts[0], parts[1], role);
-      router.push(`/projects/${project.id}/${useMockData ? "summary" : "plan"}`);
+      router.push(`/projects/${project.id}/summary`);
     } catch (connectError: unknown) {
       setConnecting(false);
       setError(connectError instanceof Error ? connectError.message : "Could not connect this repository.");

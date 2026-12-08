@@ -1,12 +1,13 @@
 """Node unlock service, dependency cascade progression, and completion decision scoring."""
 from datetime import datetime, timezone
-from typing import Any
+from typing import Any, Optional
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
 from app.models import Edge, Event, Member, Node, Project
+from app.schemas import EdgeSchema, NodeSchema, ProgressSchema, TreeResponse
 from app.services.notify import notify_role_unlocked
 
 
@@ -180,4 +181,296 @@ async def unlock_node(node_id: int, db: AsyncSession) -> dict[str, Any]:
         "node_key": node.key,
         "unlocked_children": unlocked_children,
         "project_completed": project_completed,
+    }
+
+
+async def _resolve_unique_role_owner(project_id: int, role: str, db: AsyncSession) -> Optional[int]:
+    """Return user_id when exactly one project member holds the given role."""
+    stmt = select(Member).where(Member.project_id == project_id, Member.role == role)
+    role_members = (await db.execute(stmt)).scalars().all()
+    if len(role_members) == 1:
+        return role_members[0].user_id
+    return None
+
+
+async def _project_available_roles(project: Project, db: AsyncSession) -> list[str]:
+    """Collect active member roles, falling back to confirmed/suggested understanding roles."""
+    members = (
+        await db.execute(select(Member).where(Member.project_id == project.id))
+    ).scalars().all()
+    roles: list[str] = []
+    for member in members:
+        if member.role and member.role not in roles:
+            roles.append(member.role)
+
+    understanding = project.project_understanding or {}
+    for key in ("confirmed_roles", "suggested_roles"):
+        for role in understanding.get(key) or []:
+            if isinstance(role, str) and role not in roles:
+                roles.append(role)
+    return roles or ["backend", "frontend"]
+
+
+def _unique_node_key(desired: str, existing_keys: set[str]) -> str:
+    """Ensure node key is unique within the project."""
+    base = (desired or "node").strip()[:45] or "node"
+    candidate = base
+    suffix = 2
+    while candidate in existing_keys:
+        candidate = f"{base[:40]}_{suffix}"
+        suffix += 1
+    existing_keys.add(candidate)
+    return candidate
+
+
+async def build_tree_response(project_id: int, db: AsyncSession) -> TreeResponse:
+    """Construct full TreeResponse for a project from persisted nodes and edges."""
+    nodes = (
+        await db.execute(select(Node).where(Node.project_id == project_id).order_by(Node.id.asc()))
+    ).scalars().all()
+    edges = (
+        await db.execute(select(Edge).where(Edge.project_id == project_id).order_by(Edge.id.asc()))
+    ).scalars().all()
+
+    total_nodes = len(nodes)
+    done_nodes = sum(1 for n in nodes if n.status == "done")
+    percentage = round((done_nodes / total_nodes) * 100, 1) if total_nodes > 0 else 0.0
+    last_event_id = (
+        await db.execute(select(func.max(Event.id)).where(Event.project_id == project_id))
+    ).scalar() or 0
+
+    return TreeResponse(
+        project_id=project_id,
+        nodes=[NodeSchema.model_validate(n) for n in nodes],
+        edges=[EdgeSchema.model_validate(e) for e in edges],
+        progress=ProgressSchema(done=done_nodes, total=total_nodes, percentage=percentage),
+        last_event_id=last_event_id,
+    )
+
+
+async def initialize_first_node(project: Project, db: AsyncSession) -> Node:
+    """Create ONLY the single starting 'ready' node after understanding confirmation."""
+    from ai import ai_interface
+
+    existing = (
+        await db.execute(select(Node).where(Node.project_id == project.id).order_by(Node.id.asc()))
+    ).scalars().all()
+    if existing:
+        return existing[0]
+
+    understanding = project.project_understanding or {
+        "summary": project.readme_text or f"{project.repo_owner}/{project.repo_name}",
+        "already_built": [],
+        "remaining_goals": [],
+        "suggested_roles": ["backend", "frontend"],
+    }
+    available_roles = await _project_available_roles(project, db)
+
+    ai_res = await ai_interface.generate_next_nodes(
+        project_understanding=understanding,
+        completed_nodes=[],
+        active_nodes=[],
+        available_roles=available_roles,
+        max_nodes=1,
+    )
+    first_spec = ai_res["nodes"][0]
+    role = str(first_spec["role"])
+    owner_id = await _resolve_unique_role_owner(project.id, role, db)
+    if owner_id is None:
+        owner_id = project.owner_id
+
+    initial_node = Node(
+        project_id=project.id,
+        key=first_spec["key"],
+        title=first_spec["title"],
+        description=first_spec.get("description", ""),
+        role=role,
+        done_criteria=first_spec.get("done_criteria", ""),
+        path_hints=first_spec.get("path_hints", []),
+        status="ready",
+        parent_node_id=None,
+        owner_id=owner_id,
+    )
+    db.add(initial_node)
+    await db.flush()
+
+    await notify_role_unlocked(
+        db=db,
+        project_id=project.id,
+        role=initial_node.role,
+        node_id=initial_node.id,
+        node_key=initial_node.key,
+        node_title=initial_node.title,
+    )
+    db.add(
+        Event(
+            project_id=project.id,
+            type="node_unlocked",
+            payload={"node_id": initial_node.id, "node_key": initial_node.key, "role": initial_node.role},
+        )
+    )
+    await db.commit()
+    await db.refresh(initial_node)
+    return initial_node
+
+
+async def advance_node_incremental(
+    node_id: int,
+    db: AsyncSession,
+    latest_diff: Optional[str] = None,
+) -> dict[str, Any]:
+    """
+    Complete a node (marking it done and incoming edges solid), then ask AI
+    for the next 1-2 immediate ready nodes and connect them with dotted edges.
+    """
+    from ai import ai_interface
+
+    node = await db.get(Node, node_id)
+    if not node:
+        raise ValueError(f"Node with id {node_id} not found")
+    project = await db.get(Project, node.project_id)
+    if not project:
+        raise ValueError(f"Project with id {node.project_id} not found")
+
+    if node.status != "done":
+        node.status = "done"
+        node.done_at = datetime.now(timezone.utc)
+        incoming_edges = (
+            await db.execute(select(Edge).where(Edge.to_node == node.id))
+        ).scalars().all()
+        for in_edge in incoming_edges:
+            in_edge.state = "solid"
+        db.add(
+            Event(
+                project_id=project.id,
+                type="node_done",
+                payload={"node_id": node.id, "node_key": node.key, "role": node.role},
+            )
+        )
+        await db.flush()
+
+    all_nodes = (
+        await db.execute(select(Node).where(Node.project_id == project.id).order_by(Node.id.asc()))
+    ).scalars().all()
+    key_to_node = {n.key: n for n in all_nodes}
+    existing_keys = set(key_to_node.keys())
+
+    completed_nodes = [
+        {
+            "key": n.key,
+            "title": n.title,
+            "role": n.role,
+            "done_criteria": n.done_criteria,
+        }
+        for n in all_nodes
+        if n.status == "done"
+    ]
+    active_nodes = [
+        {
+            "key": n.key,
+            "title": n.title,
+            "role": n.role,
+            "status": n.status,
+        }
+        for n in all_nodes
+        if n.status in {"ready", "in_progress"}
+    ]
+    available_roles = await _project_available_roles(project, db)
+    understanding = project.project_understanding or {
+        "summary": project.readme_text or f"{project.repo_owner}/{project.repo_name}",
+        "already_built": [],
+        "remaining_goals": [],
+        "suggested_roles": available_roles,
+    }
+
+    ai_res = await ai_interface.generate_next_nodes(
+        project_understanding=understanding,
+        completed_nodes=completed_nodes,
+        active_nodes=active_nodes,
+        available_roles=available_roles,
+        latest_diff=latest_diff,
+        max_nodes=2,
+    )
+
+    created_nodes: list[Node] = []
+    created_edges: list[Edge] = []
+
+    for spec in ai_res.get("nodes", []):
+        node_key = _unique_node_key(spec["key"], existing_keys)
+        role = str(spec["role"])
+        owner_id = await _resolve_unique_role_owner(project.id, role, db)
+        new_node = Node(
+            project_id=project.id,
+            key=node_key,
+            title=spec["title"],
+            description=spec.get("description", ""),
+            role=role,
+            done_criteria=spec.get("done_criteria", ""),
+            path_hints=spec.get("path_hints", []),
+            status="ready",
+            parent_node_id=node.id,
+            owner_id=owner_id,
+        )
+        db.add(new_node)
+        await db.flush()
+        created_nodes.append(new_node)
+        key_to_node[node_key] = new_node
+
+        dep_keys = spec.get("depends_on_keys") or [node.key]
+        parent_ids_added: set[int] = set()
+        for dep_key in dep_keys:
+            parent_node = key_to_node.get(dep_key) or node
+            if parent_node.id == new_node.id or parent_node.id in parent_ids_added:
+                continue
+            parent_ids_added.add(parent_node.id)
+            edge = Edge(
+                project_id=project.id,
+                from_node=parent_node.id,
+                to_node=new_node.id,
+                state="dotted",
+            )
+            db.add(edge)
+            await db.flush()
+            created_edges.append(edge)
+
+        await notify_role_unlocked(
+            db=db,
+            project_id=project.id,
+            role=new_node.role,
+            node_id=new_node.id,
+            node_key=new_node.key,
+            node_title=new_node.title,
+        )
+        db.add(
+            Event(
+                project_id=project.id,
+                type="node_unlocked",
+                payload={"node_id": new_node.id, "node_key": new_node.key, "role": new_node.role},
+            )
+        )
+
+    remaining_open = [n for n in (*all_nodes, *created_nodes) if n.status != "done"]
+    project_complete = bool(ai_res.get("project_complete")) and len(remaining_open) == 0
+    if project_complete and project.status != "completed":
+        project.status = "completed"
+        db.add(
+            Event(
+                project_id=project.id,
+                type="project_completed",
+                payload={"completed_at": datetime.now(timezone.utc).isoformat()},
+            )
+        )
+
+    await db.commit()
+    for n in created_nodes:
+        await db.refresh(n)
+    for e in created_edges:
+        await db.refresh(e)
+    await db.refresh(node)
+
+    return {
+        "completed_node": node,
+        "new_nodes": created_nodes,
+        "new_edges": created_edges,
+        "project_complete": project_complete,
     }

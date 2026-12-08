@@ -14,7 +14,8 @@ class MockResponse:
         return None
 
     def json(self):
-        return {"choices": [{"message": {"content": json.dumps(self.content)}}]}
+        raw = self.content if isinstance(self.content, str) else json.dumps(self.content)
+        return {"choices": [{"message": {"content": raw}}]}
 
 
 class MockClient:
@@ -105,6 +106,29 @@ async def test_recommend_next_work_validates_candidate_node(monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_request_json_strips_markdown_fences_and_extracts_embedded_json(monkeypatch):
+    install_response(
+        monkeypatch,
+        '```json\n{"node_key": "n2", "reason": "Ready to start.", "suggested_steps": ["Write route"]}\n```',
+    )
+    fenced_result = await ai_interface.recommend_next_work(
+        [{"key": "n2", "status": "ready"}],
+        [],
+    )
+    assert fenced_result["node_key"] == "n2"
+
+    install_response(
+        monkeypatch,
+        'Next recommendation:\n{"node_key": "n2", "reason": "Ready now.", "suggested_steps": ["Add test"]}\nDone.',
+    )
+    embedded_result = await ai_interface.recommend_next_work(
+        [{"key": "n2", "status": "ready"}],
+        [],
+    )
+    assert embedded_result["suggested_steps"] == ["Add test"]
+
+
+@pytest.mark.asyncio
 async def test_missing_configuration_and_transport_failures_are_explicit(monkeypatch):
     monkeypatch.setattr(settings, "AI_API_BASE_URL", "")
     with pytest.raises(ai_interface.AIServiceError, match="AI_API_BASE_URL"):
@@ -128,3 +152,130 @@ async def test_missing_configuration_and_transport_failures_are_explicit(monkeyp
     monkeypatch.setattr("ai.ai_interface.httpx.AsyncClient", FailingClient)
     with pytest.raises(ai_interface.AIServiceError, match="AI provider request failed"):
         await ai_interface.judge_completion({}, "", {})
+
+
+@pytest.mark.asyncio
+async def test_analyze_project_understanding_returns_validated_brief_and_roles(monkeypatch):
+    install_response(
+        monkeypatch,
+        {
+            "summary": "A car pricing estimator with ML pipeline and web UI.",
+            "already_built": ["Dataset CSV", "Basic README"],
+            "remaining_goals": ["Clean dataset", "Train regression model", "Build UI"],
+            "suggested_roles": ["Backend", "AI/ML", "frontend", "backend"],
+        },
+    )
+
+    result = await ai_interface.analyze_project_understanding(
+        readme="# Car Price AI",
+        file_tree=["README.md", "data/cars.csv"],
+        repository_context={"default_branch": "main"},
+        user_feedback="Focus on backend data prep first.",
+    )
+
+    assert result["summary"] == "A car pricing estimator with ML pipeline and web UI."
+    assert result["already_built"] == ["Dataset CSV", "Basic README"]
+    assert result["remaining_goals"] == ["Clean dataset", "Train regression model", "Build UI"]
+    assert result["suggested_roles"] == ["backend", "ai_ml", "frontend"]
+    payload_sent = MockClient.request["payload"]["messages"][1]["content"]
+    assert "Focus on backend data prep first." in payload_sent
+
+
+@pytest.mark.asyncio
+async def test_generate_next_nodes_initial_single_and_incremental_validation(monkeypatch):
+    # Initial tree generation returns only 1 starting node even if model outputs 2
+    install_response(
+        monkeypatch,
+        {
+            "nodes": [
+                {
+                    "key": "DATA_PREP",
+                    "title": "Prepare and Clean Car Dataset",
+                    "description": "Clean missing values and normalize columns.",
+                    "role": "Backend",
+                    "done_criteria": "Cleaned CSV saved and schema checked.",
+                    "path_hints": ["data/clean.py"],
+                    "depends_on_keys": [],
+                },
+                {
+                    "key": "EXTRA_NODE",
+                    "title": "Should be truncated on initial start",
+                    "role": "frontend",
+                    "depends_on_keys": [],
+                },
+            ],
+            "project_complete": False,
+        },
+    )
+
+    initial = await ai_interface.generate_next_nodes(
+        project_understanding={"summary": "Car app"},
+        completed_nodes=[],
+        active_nodes=[],
+        available_roles=["backend", "frontend"],
+    )
+    assert initial["project_complete"] is False
+    assert len(initial["nodes"]) == 1
+    assert initial["nodes"][0]["key"] == "DATA_PREP"
+    assert initial["nodes"][0]["role"] == "backend"
+
+    # Incremental step after DATA_PREP completes -> up to 2 next nodes
+    install_response(
+        monkeypatch,
+        {
+            "nodes": [
+                {
+                    "key": "MODEL_TRAIN",
+                    "title": "Train Regression Model",
+                    "description": "Fit and evaluate baseline model.",
+                    "role": "ai_ml",
+                    "done_criteria": "Model artifact saved with RMSE logged.",
+                    "path_hints": ["ml/train.py"],
+                    "depends_on_keys": ["DATA_PREP"],
+                }
+            ],
+            "project_complete": False,
+        },
+    )
+    nxt = await ai_interface.generate_next_nodes(
+        project_understanding={"summary": "Car app"},
+        completed_nodes=[{"key": "DATA_PREP", "title": "Prepare and Clean Car Dataset"}],
+        active_nodes=[],
+        available_roles=["backend", "ai_ml"],
+        latest_diff="Added data/clean.py",
+    )
+    assert len(nxt["nodes"]) == 1
+    assert nxt["nodes"][0]["depends_on_keys"] == ["DATA_PREP"]
+
+    # Rejects unknown dependency key
+    install_response(
+        monkeypatch,
+        {
+            "nodes": [
+                {
+                    "key": "UI_BUILD",
+                    "title": "Build UI",
+                    "role": "frontend",
+                    "depends_on_keys": ["NON_EXISTENT"],
+                }
+            ],
+            "project_complete": False,
+        },
+    )
+    with pytest.raises(ai_interface.AIServiceError, match="unknown node"):
+        await ai_interface.generate_next_nodes(
+            project_understanding={"summary": "Car app"},
+            completed_nodes=[{"key": "DATA_PREP"}],
+            active_nodes=[],
+            available_roles=["frontend"],
+        )
+
+    # Allows empty nodes when project_complete=True
+    install_response(monkeypatch, {"nodes": [], "project_complete": True})
+    done_res = await ai_interface.generate_next_nodes(
+        project_understanding={"summary": "Car app"},
+        completed_nodes=[{"key": "DATA_PREP"}],
+        active_nodes=[],
+        available_roles=["backend"],
+    )
+    assert done_res == {"nodes": [], "project_complete": True}

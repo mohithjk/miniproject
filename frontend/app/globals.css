@@ -17,6 +17,12 @@
   --solar-yellow-hover: #ffdf66;
   --muted: #5e4843;
   --line: #9fd3dd;
+  --ai-card-bg: var(--dark-cocoa);
+  --ai-card-border: var(--cocoa-hover);
+  --ai-card-text: var(--pool-lighter);
+  --ai-card-muted: var(--pool-blue);
+  --ai-card-accent: var(--solar-yellow);
+  --ai-card-shadow: rgba(61, 35, 30, 0.16);
   --login-left-bg: radial-gradient(circle at 18% 18%, rgba(255, 255, 255, 0.45) 0%, rgba(255, 255, 255, 0) 55%),
     linear-gradient(160deg, #bfdde5 0%, #a9c9d3 50%, #93b5c1 100%);
   --login-right-bg: radial-gradient(circle at 50% 28%, rgba(255, 255, 255, 0.7) 0%, rgba(255, 255, 255, 0) 65%),
@@ -2199,6 +2205,52 @@ textarea.form-control {
   white-space: nowrap;
 }
 
+.ai-next-work-card {
+  background: var(--ai-card-bg);
+  border: 1.5px solid var(--ai-card-border);
+  border-radius: 16px;
+  box-shadow: 0 8px 24px var(--ai-card-shadow);
+  color: var(--ai-card-text);
+  margin-top: 16px;
+  padding: 16px 24px;
+}
+
+.ai-next-work-card .eyebrow {
+  color: var(--ai-card-accent);
+  margin: 0 0 8px;
+}
+
+.ai-next-work-card h2 {
+  color: var(--ai-card-text);
+  font-family: var(--font-fraunces), Georgia, serif;
+  font-size: 20px;
+  font-weight: 500;
+  letter-spacing: -0.4px;
+  line-height: 1.3;
+  margin: 0 0 8px;
+}
+
+.ai-next-work-card p {
+  color: var(--ai-card-muted);
+  font-size: 14px;
+  line-height: 1.6;
+  margin: 0;
+}
+
+.ai-next-work-card ul {
+  color: var(--ai-card-text);
+  display: grid;
+  font-size: 13.5px;
+  gap: 8px;
+  line-height: 1.5;
+  margin: 16px 0 0;
+  padding-left: 24px;
+}
+
+.ai-next-work-card li::marker {
+  color: var(--ai-card-accent);
+}
+
 .tree-workspace {
   background: #ffffff;
   border: 1.5px solid var(--pool-dark);
@@ -3562,6 +3614,10 @@ textarea.form-control {
     gap: 10px;
     grid-template-columns: 1fr auto;
     padding: 13px;
+  }
+
+  .ai-next-work-card {
+    padding: 16px;
   }
 
   .tree-progress-copy {
@@ -5559,6 +5615,186 @@ textarea.form-control {
   font-size: 14.5px;
   line-height: 1.5;
   margin: 0 0 16px;
+}
+
+.understanding-section {
+  margin: 0 auto;
+  max-width: 880px;
+  padding: 24px clamp(16px, 4vw, 32px) 64px;
+}
+
+.understanding-card {
+  background: var(--pool-lighter);
+  border: 1.5px solid var(--pool-dark);
+  border-radius: 20px;
+  box-shadow: 0 10px 28px rgba(61, 35, 30, 0.06);
+  margin-top: 16px;
+  padding: 32px;
+}
+
+.understanding-form {
+  display: grid;
+  gap: 24px;
+}
+
+.understanding-header .eyebrow {
+  margin: 0 0 8px;
+}
+
+.understanding-header h1 {
+  color: var(--dark-cocoa);
+  font-family: var(--font-fraunces), Georgia, serif;
+  font-size: clamp(24px, 3vw, 32px);
+  font-weight: 500;
+  line-height: 1.2;
+  margin: 0 0 16px;
+}
+
+.understanding-summary {
+  color: var(--dark-cocoa);
+  font-size: 15px;
+  line-height: 1.65;
+  margin: 0;
+}
+
+.understanding-columns {
+  display: grid;
+  gap: 16px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.understanding-panel {
+  background: var(--pool-light);
+  border: 1px solid var(--pool-dark);
+  border-radius: 14px;
+  padding: 16px;
+}
+
+.understanding-panel h2 {
+  color: var(--dark-cocoa);
+  font-size: 14px;
+  font-weight: 700;
+  margin: 0 0 8px;
+}
+
+.understanding-panel ul {
+  color: var(--dark-cocoa);
+  display: grid;
+  font-size: 13.5px;
+  gap: 8px;
+  line-height: 1.5;
+  margin: 0;
+  padding-left: 16px;
+}
+
+.understanding-empty {
+  color: var(--muted);
+  font-size: 13.5px;
+  margin: 0;
+}
+
+.understanding-roles {
+  border: 0;
+  margin: 0;
+  padding: 0;
+}
+
+.understanding-roles legend {
+  color: var(--dark-cocoa);
+  font-size: 14px;
+  font-weight: 700;
+  margin-bottom: 8px;
+}
+
+.understanding-hint {
+  color: var(--muted);
+  font-size: 13px;
+  margin: 0 0 16px;
+}
+
+.role-chip-group {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.role-chip {
+  align-items: center;
+  background: var(--pool-light);
+  border: 1.5px solid var(--pool-dark);
+  border-radius: 999px;
+  color: var(--dark-cocoa);
+  cursor: pointer;
+  display: inline-flex;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  gap: 8px;
+  padding: 8px 16px;
+  transition: background 150ms ease, border-color 150ms ease, color 150ms ease;
+}
+
+.role-chip:hover {
+  border-color: var(--dark-cocoa);
+}
+
+.role-chip-active {
+  background: var(--dark-cocoa);
+  border-color: var(--dark-cocoa);
+  color: var(--pool-lighter);
+}
+
+.understanding-feedback {
+  display: grid;
+  gap: 8px;
+}
+
+.understanding-feedback label {
+  color: var(--dark-cocoa);
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.understanding-feedback textarea {
+  background: var(--pool-light);
+  border: 1.5px solid var(--pool-dark);
+  border-radius: 12px;
+  color: var(--dark-cocoa);
+  font: inherit;
+  font-size: 14px;
+  line-height: 1.5;
+  padding: 16px;
+  resize: vertical;
+  width: 100%;
+}
+
+.understanding-feedback .secondary-button {
+  justify-self: start;
+}
+
+.understanding-actions {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.tree-complete-banner {
+  background: var(--solar-yellow);
+  border: 1.5px solid var(--dark-cocoa);
+  border-radius: 12px;
+  color: var(--dark-cocoa);
+  font-size: 14px;
+  margin-top: 16px;
+  padding: 16px;
+}
+
+@media (max-width: 720px) {
+  .understanding-card {
+    padding: 16px;
+  }
+
+  .understanding-columns {
+    grid-template-columns: 1fr;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {

@@ -14,10 +14,14 @@ All three use an OpenAI-compatible Chat Completions endpoint. Model output is va
 
 Configure these environment variables for both the backend API and worker:
 
-- `AI_API_BASE_URL`: provider base URL, such as `https://api.openai.com/v1`.
+- `AI_API_BASE_URL`: OpenAI-compatible endpoint. For local Ollama, use `http://localhost:11434/v1`.
 - `AI_MODEL`: model identifier.
-- `AI_API_KEY`: optional for local providers without authentication.
-- `AI_TIMEOUT_SECONDS`: request timeout; defaults to `30`.
+- `AI_API_KEY`: leave empty for local Ollama; use `ollama` only if a compatible client requires a non-empty key.
+- `AI_TIMEOUT_SECONDS`: request timeout; the local Ollama example uses `120` seconds.
+
+The checked-in local example uses `qwen2.5:7b`. Confirm it is installed with `ollama list`; if you
+choose another local model, set `AI_MODEL` to its exact Ollama model name. Copy these values into
+`backend/.env` for both the API and worker.
 
 Copy the values from `.env.example` into `backend/.env`, alongside the backend's own settings. The backend `.env.example` contains only backend settings. Never commit real credentials.
 

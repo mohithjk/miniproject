@@ -22,7 +22,8 @@ import {
 } from "lucide-react";
 import { Brand } from "@/components/Brand";
 import { ConnectStepper } from "@/components/ConnectStepper";
-import { api } from "@/lib/api";
+import { UnderstandingConfirmation } from "@/components/UnderstandingConfirmation";
+import { api, useMockData } from "@/lib/api";
 import { getCurrentUser, type CurrentUser } from "@/lib/auth";
 import { maskSecrets, sanitizePlainText } from "@/lib/safety";
 import type {
@@ -51,6 +52,13 @@ function formatDate(isoString?: string | null): string {
 export default function SummaryConfirmationPage() {
   const params = useParams<{ id: string }>();
   const projectId = Number(params.id);
+  if (!useMockData) {
+    return <UnderstandingConfirmation projectId={projectId} />;
+  }
+  return <MockSummaryConfirmationPage projectId={projectId} />;
+}
+
+function MockSummaryConfirmationPage({ projectId }: { projectId: number }) {
   const router = useRouter();
 
   const [user, setUser] = useState<CurrentUser | null>(null);

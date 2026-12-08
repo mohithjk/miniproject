@@ -8,9 +8,10 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
-from app.models import Commit, Event, Job, Node, NodeCommit, Project
+from app.models import Commit, Edge, Event, Job, Node, NodeCommit, Project
 from app.services.notify import create_notification
 from app.services.unlock import (
+    advance_node_incremental,
     calculate_completion_score,
     decide_completion_action,
     unlock_node,
@@ -374,7 +375,17 @@ async def process_judge_job(job: Job, db: AsyncSession) -> dict[str, Any]:
         )
 
         if action == "auto_complete":
-            await unlock_node(node.id, db)
+            proj = await db.get(Project, project_id)
+            locked_child_stmt = (
+                select(Edge)
+                .join(Node, Edge.to_node == Node.id)
+                .where(Edge.from_node == node.id, Node.status == "locked")
+            )
+            has_locked_children = (await db.execute(locked_child_stmt)).scalars().first() is not None
+            if proj and proj.understanding_confirmed and not has_locked_children:
+                await advance_node_incremental(node.id, db, latest_diff=diff_summary)
+            else:
+                await unlock_node(node.id, db)
         elif action == "ask_confirm":
             recipient_id = node.owner_id
             if not recipient_id:

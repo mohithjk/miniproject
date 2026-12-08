@@ -11,6 +11,14 @@ export type AuthResponse = {
   user: User;
 };
 
+export type ProjectUnderstanding = {
+  summary: string;
+  already_built: string[];
+  remaining_goals: string[];
+  suggested_roles: Role[];
+  confirmed_roles?: Role[];
+};
+
 // Keep the project type limited to fields the dashboard actually displays.
 export type Project = {
   id: number;
@@ -20,6 +28,8 @@ export type Project = {
   plan_status: string;
   status: string;
   created_at: string;
+  project_understanding?: ProjectUnderstanding | null;
+  understanding_confirmed?: boolean;
   summary_confirmed?: boolean;
   summary_status?: "pending_confirmation" | "confirmed" | "out_of_date";
   confirmed_by?: string | null;
@@ -131,6 +141,7 @@ export type TreeNode = {
   done_criteria: string;
   path_hints: string[];
   status: "locked" | "ready" | "in_progress" | "done";
+  parent_node_id?: number | null;
   owner_id: number | null;
   done_at: string | null;
 };
@@ -159,6 +170,21 @@ export type NextWorkRecommendation = {
   node_key: string | null;
   reason: string;
   suggested_steps: string[];
+};
+
+export type ConfirmUnderstandingResponse = {
+  project_id: number;
+  understanding: ProjectUnderstanding;
+  initial_node: TreeNode;
+  tree: ProjectTree;
+};
+
+export type AdvanceNodeResponse = {
+  completed_node: TreeNode;
+  new_nodes: TreeNode[];
+  new_edges: TreeEdge[];
+  project_complete: boolean;
+  tree: ProjectTree;
 };
 
 export type NodeDetail = {

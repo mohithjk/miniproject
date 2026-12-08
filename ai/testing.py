@@ -65,6 +65,55 @@ def mock_ai_provider(monkeypatch):
             user_payload = json_module.loads(json["messages"][1]["content"])
             if system_prompt.startswith("Create a useful project implementation plan") or system_prompt.startswith("Create a practical implementation plan"):
                 result = plan
+            elif system_prompt.startswith("Analyze the repository evidence"):
+                feedback = (user_payload.get("user_feedback") or "").strip()
+                result = {
+                    "summary": (
+                        f"Repository plan refined with feedback: {feedback}"
+                        if feedback
+                        else "Full-stack project ready for incremental execution."
+                    ),
+                    "already_built": ["Initial repository structure"],
+                    "remaining_goals": ["Implement core features", "Verify integration and tests"],
+                    "suggested_roles": ["backend", "frontend"],
+                }
+            elif system_prompt.startswith("Generate ONLY the single starting node"):
+                result = {
+                    "nodes": [
+                        {
+                            "key": "n1",
+                            "title": "Project Setup & Foundation",
+                            "description": "Prepare core project configuration and base module structure.",
+                            "role": "backend",
+                            "done_criteria": "Core backend structure runs cleanly.",
+                            "path_hints": ["backend/app"],
+                            "depends_on_keys": [],
+                        }
+                    ],
+                    "project_complete": False,
+                }
+            elif system_prompt.startswith("Based on the confirmed project_understanding"):
+                existing = set(user_payload.get("existing_keys") or [])
+                completed = user_payload.get("completed_nodes") or []
+                last_key = completed[-1]["key"] if completed else "n1"
+                next_idx = len(existing) + 1
+                if next_idx > 3:
+                    result = {"nodes": [], "project_complete": True}
+                else:
+                    result = {
+                        "nodes": [
+                            {
+                                "key": f"n{next_idx}",
+                                "title": f"Incremental Step {next_idx}",
+                                "description": f"Follow-up task unlocked after {last_key}.",
+                                "role": "frontend" if next_idx % 2 == 0 else "backend",
+                                "done_criteria": f"Step {next_idx} verified.",
+                                "path_hints": ["frontend" if next_idx % 2 == 0 else "backend"],
+                                "depends_on_keys": [last_key],
+                            }
+                        ],
+                        "project_complete": False,
+                    }
             elif system_prompt.startswith("Match the commit"):
                 candidates = user_payload["candidate_nodes"]
                 result = {

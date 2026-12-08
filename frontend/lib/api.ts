@@ -25,7 +25,9 @@ import {
   updateMockSummary,
 } from "@/lib/mocks";
 import type {
+  AdvanceNodeResponse,
   AuthResponse,
+  ConfirmUnderstandingResponse,
   InviteType,
   Member,
   NodeDetail,
@@ -35,6 +37,7 @@ import type {
   Project,
   ProjectInvite,
   ProjectTree,
+  ProjectUnderstanding,
   ReadmeSummary,
   Role,
   ShareLink,
@@ -254,6 +257,30 @@ export const api = {
         : Promise.reject(new ApiError("Project not found in demo data.", 404));
     }
     return request<Project>(`/projects/${projectId}`);
+  },
+
+  getProjectUnderstanding(projectId: number) {
+    return request<ProjectUnderstanding>(`/projects/${projectId}/understanding`);
+  },
+
+  refineProjectUnderstanding(projectId: number, userFeedback: string) {
+    return request<ProjectUnderstanding>(`/projects/${projectId}/understanding/refine`, {
+      method: "POST",
+      body: JSON.stringify({ user_feedback: userFeedback }),
+    });
+  },
+
+  confirmUnderstanding(projectId: number, payload: { user_feedback?: string; roles: Role[] }) {
+    return request<ConfirmUnderstandingResponse>(`/projects/${projectId}/confirm-understanding`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+  },
+
+  advanceNode(projectId: number, nodeId: number) {
+    return request<AdvanceNodeResponse>(`/projects/${projectId}/nodes/${nodeId}/advance`, {
+      method: "POST",
+    });
   },
 
   getPlan(projectId: number) {

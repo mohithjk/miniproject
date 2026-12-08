@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { ArrowUpRight } from "lucide-react";
 import { Sprout } from "lucide-react";
+import { useMockData } from "@/lib/api";
 import type { Project } from "@/lib/types";
 
 type ProjectListProps = {
@@ -21,10 +22,12 @@ export function ProjectList({ projects }: ProjectListProps) {
   return (
     <div className="project-grid">
       {projects.map((project) => {
-        const isSummaryPending = project.summary_confirmed === false;
+        const isSummaryPending = useMockData
+          ? project.summary_confirmed === false
+          : project.understanding_confirmed === false;
         const projectHref = isSummaryPending
           ? `/projects/${project.id}/summary`
-          : project.plan_status === "approved"
+          : !useMockData || project.plan_status === "approved"
             ? `/projects/${project.id}/tree`
             : `/projects/${project.id}/plan`;
 

@@ -71,6 +71,8 @@ class ProjectResponse(BaseModel):
     repo_owner: str
     repo_name: str
     readme_text: Optional[str] = None
+    project_understanding: Optional[dict[str, Any]] = None
+    understanding_confirmed: bool = False
     webhook_secret: str
     plan_status: str
     status: str
@@ -131,6 +133,7 @@ class NodeSchema(BaseModel):
     done_criteria: str
     path_hints: list[str] = Field(default_factory=list)
     status: str
+    parent_node_id: Optional[int] = None
     owner_id: Optional[int] = None
     done_at: Optional[datetime] = None
 
@@ -149,6 +152,30 @@ class TreeResponse(BaseModel):
     edges: list[EdgeSchema]
     progress: ProgressSchema
     last_event_id: int
+
+
+class UnderstandingRefineRequest(BaseModel):
+    user_feedback: str = Field(..., min_length=1)
+
+
+class ConfirmUnderstandingRequest(BaseModel):
+    user_feedback: Optional[str] = None
+    roles: list[RoleEnum] = Field(default_factory=list)
+
+
+class ConfirmUnderstandingResponse(BaseModel):
+    project_id: int
+    understanding: dict[str, Any]
+    initial_node: NodeSchema
+    tree: TreeResponse
+
+
+class AdvanceNodeResponse(BaseModel):
+    completed_node: NodeSchema
+    new_nodes: list[NodeSchema]
+    new_edges: list[EdgeSchema]
+    project_complete: bool
+    tree: TreeResponse
 
 
 class MatchedCommitDetail(BaseModel):

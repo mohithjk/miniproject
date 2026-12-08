@@ -114,7 +114,10 @@ export default function ProjectTreePage() {
     Promise.all([api.getProject(projectId), api.getProjectTree(projectId)])
       .then(([projectDetails, projectTree]) => {
         if (!active) return;
-        if (projectDetails.summary_confirmed === false) {
+        if (
+          (useMockData && projectDetails.summary_confirmed === false)
+          || (!useMockData && projectDetails.understanding_confirmed === false)
+        ) {
           router.replace(`/projects/${projectId}/summary`);
           return;
         }
@@ -200,11 +203,23 @@ export default function ProjectTreePage() {
     setConfirming(true);
     setPollError("");
     try {
-      await api.confirmNode(detail.node.id);
-      await refreshTree(true);
+      if (!useMockData) {
+        const res = await api.advanceNode(projectId, detail.node.id);
+        setTree(res.tree);
+        const updatedDetail = await api.getNodeDetail(detail.node.id);
+        setDetail(updatedDetail);
+        setNextWorkLoading(true);
+        void api.getNextWork(projectId)
+          .then(setNextWork)
+          .catch(() => setNextWork(null))
+          .finally(() => setNextWorkLoading(false));
+      } else {
+        await api.confirmNode(detail.node.id);
+        await refreshTree(true);
+      }
     } catch (requestError: unknown) {
       if (!handleAuthError(requestError)) {
-        setPollError(requestError instanceof Error ? requestError.message : "Could not confirm this work item.");
+        setPollError(requestError instanceof Error ? requestError.message : "Could not complete this work item.");
       }
     } finally {
       setConfirming(false);
@@ -238,7 +253,7 @@ export default function ProjectTreePage() {
         </div>
         <nav aria-label="Project navigation" className="tree-nav">
           <Link className="back-link" href="/dashboard"><ArrowLeft aria-hidden="true" size={16} /> Projects</Link>
-          {!isUserMentor && (
+          {!isUserMentor && useMockData && (
             <Link aria-label="Project plan" className="back-link" href={`/projects/${projectId}/plan`}>
               <GitBranch aria-hidden="true" className="mobile-nav-icon" size={16} /><span>Plan</span>
             </Link>
@@ -346,6 +361,12 @@ export default function ProjectTreePage() {
               </div>
             )}
 
+            {tree.nodes.length > 0 && tree.nodes.every((n) => n.status === "done") && (
+              <div className="tree-complete-banner" role="status">
+                <strong>All project goals complete!</strong> Every task on this tree is finished.
+              </div>
+            )}
+
             <div className="tree-workspace">
               <TreeCanvas onSelectNode={selectNode} pollError={pollError} tree={tree} />
             </div>
@@ -425,7 +446,9 @@ export default function ProjectTreePage() {
                       {canConfirm && (
                         <button className="primary-button confirm-button" disabled={confirming} onClick={confirmCompletion} type="button">
                           <Check aria-hidden="true" size={17} />
-                          {confirming ? "Confirming..." : "Confirm completion"}
+                          {useMockData
+                            ? confirming ? "Confirming..." : "Confirm completion"
+                            : confirming ? "Generating next step..." : "Complete & Generate Next Step"}
                         </button>
                       )}
                       {!canConfirm && !isUserMentor && aiNeedsConfirmation && (

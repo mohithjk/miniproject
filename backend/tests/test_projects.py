@@ -1,6 +1,7 @@
 from unittest.mock import AsyncMock, patch
 
 import pytest
+from fastapi import HTTPException
 from httpx import AsyncClient
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -210,3 +211,111 @@ async def test_list_my_projects(client: AsyncClient, create_user):
     assert p1_id in bob_pids
     assert p3_id in bob_pids
     assert p2_id not in bob_pids
+
+
+@pytest.mark.asyncio
+async def test_create_project_tolerates_local_webhook_failure_in_dev(
+    client: AsyncClient,
+    create_user,
+    test_db: AsyncSession,
+    monkeypatch,
+):
+    """In development with a localhost WEBHOOK_BASE_URL, webhook 404/400 should not block creation."""
+    from app.config import settings
+
+    monkeypatch.setattr(settings, "ENVIRONMENT", "development")
+    monkeypatch.setattr(settings, "WEBHOOK_BASE_URL", "http://localhost:8000")
+
+    _, _, headers = await create_user(github_id=1201, username="local_dev")
+    hook_error = HTTPException(status_code=400, detail="Failed to register GitHub webhook: 404 Not Found")
+
+    with patch("app.services.github.fetch_readme", new_callable=AsyncMock, return_value="# Local"), \
+         patch("app.services.github.fetch_file_tree", new_callable=AsyncMock, return_value=["README.md"]), \
+         patch("app.services.github.fetch_repository_context", new_callable=AsyncMock, return_value={}), \
+         patch("app.services.github.register_webhook", new_callable=AsyncMock, side_effect=hook_error):
+        response = await client.post(
+            "/projects",
+            json={"repo_owner": "local-org", "repo_name": "demo-local", "owner_role": "frontend"},
+            headers=headers,
+        )
+        assert response.status_code == 201
+        project_id = response.json()["id"]
+
+        event_stmt = select(Event).where(Event.project_id == project_id, Event.type == "project_created")
+        event = (await test_db.execute(event_stmt)).scalar_one()
+        assert event.payload["webhook_registered"] is False
+
+        monkeypatch.setattr(settings, "ENVIRONMENT", "production")
+        prod_res = await client.post(
+            "/projects",
+            json={"repo_owner": "local-org", "repo_name": "demo-prod", "owner_role": "frontend"},
+            headers=headers,
+        )
+        assert prod_res.status_code == 400
+
+
+@pytest.mark.asyncio
+async def test_incremental_understanding_and_tree_growth_flow(client: AsyncClient, create_user):
+    """Project starts with AI understanding, seeds 1 ready node on confirm, then grows step-by-step."""
+    _, _, headers = await create_user(github_id=1301, username="incremental_owner")
+
+    with patch("app.services.github.fetch_readme", new_callable=AsyncMock, return_value="# Car AI"), \
+         patch("app.services.github.fetch_file_tree", new_callable=AsyncMock, return_value=["README.md", "data/cars.csv"]), \
+         patch("app.services.github.fetch_repository_context", new_callable=AsyncMock, return_value={}), \
+         patch("app.services.github.register_webhook", new_callable=AsyncMock, return_value={"id": 1}):
+        create_res = await client.post(
+            "/projects",
+            json={"repo_owner": "inc-org", "repo_name": "car-app", "owner_role": "backend"},
+            headers=headers,
+        )
+        assert create_res.status_code == 201
+        project = create_res.json()
+        project_id = project["id"]
+        assert project["understanding_confirmed"] is False
+        assert project["project_understanding"]["suggested_roles"]
+
+    # Tree has 0 nodes before understanding is confirmed
+    pre_tree = await client.get(f"/projects/{project_id}/tree", headers=headers)
+    assert pre_tree.status_code == 200
+    assert pre_tree.json()["nodes"] == []
+
+    # Refine understanding with user feedback
+    refine_res = await client.post(
+        f"/projects/{project_id}/understanding/refine",
+        json={"user_feedback": "Prioritize dataset cleaning first."},
+        headers=headers,
+    )
+    assert refine_res.status_code == 200
+    assert "Prioritize dataset cleaning first." in refine_res.json()["summary"]
+
+    # Confirm understanding -> creates ONLY 1 ready node
+    confirm_res = await client.post(
+        f"/projects/{project_id}/confirm-understanding",
+        json={"roles": ["backend", "frontend"]},
+        headers=headers,
+    )
+    assert confirm_res.status_code == 200
+    confirm_data = confirm_res.json()
+    assert len(confirm_data["tree"]["nodes"]) == 1
+    first_node = confirm_data["initial_node"]
+    assert first_node["status"] == "ready"
+    assert first_node["parent_node_id"] is None
+
+    # Advance first node -> marks n1 done, creates n2 (ready) connected by dotted edge
+    adv1 = await client.post(f"/projects/{project_id}/nodes/{first_node['id']}/advance", headers=headers)
+    assert adv1.status_code == 200
+    adv1_data = adv1.json()
+    assert adv1_data["completed_node"]["status"] == "done"
+    assert len(adv1_data["new_nodes"]) == 1
+    second_node = adv1_data["new_nodes"][0]
+    assert second_node["status"] == "ready"
+    assert second_node["parent_node_id"] == first_node["id"]
+    assert len(adv1_data["new_edges"]) == 1
+    assert adv1_data["new_edges"][0]["state"] == "dotted"
+
+    # Advance second node -> incoming edge becomes solid
+    adv2 = await client.post(f"/projects/{project_id}/nodes/{second_node['id']}/advance", headers=headers)
+    assert adv2.status_code == 200
+    edges = adv2.json()["tree"]["edges"]
+    first_edge = next(e for e in edges if e["to_node"] == second_node["id"])
+    assert first_edge["state"] == "solid"

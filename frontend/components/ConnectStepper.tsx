@@ -19,7 +19,11 @@ const STEPS: { key: FlowStep; label: string; number: number }[] = [
 export function ConnectStepper({ currentStep }: ConnectStepperProps) {
   const steps = useMockData
     ? STEPS
-    : STEPS.filter((step) => step.key !== "summary").map((step, index) => ({ ...step, number: index + 1 }));
+    : [
+        { key: "connect" as FlowStep, label: "Connect", number: 1 },
+        { key: "summary" as FlowStep, label: "Confirm understanding", number: 2 },
+        { key: "members" as FlowStep, label: "Invite team", number: 3 },
+      ];
   const currentIndex = steps.findIndex((s) => s.key === currentStep);
 
   return (
