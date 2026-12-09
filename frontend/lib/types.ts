@@ -49,6 +49,20 @@ export type Project = {
   confirmed_at?: string | null;
 };
 
+export type GithubRepo = {
+  id: number;
+  name: string;
+  full_name: string;
+  owner: string;
+  description: string;
+  private: boolean;
+  default_branch: string;
+  html_url: string;
+  language: string | null;
+  updated_at: string | null;
+  connected_project_id: number | null;
+};
+
 export type SummaryConfidence = "high" | "medium" | "low";
 
 export type RoleWorkItems = {
@@ -218,6 +232,40 @@ export type ConfirmPivotResponse = {
   tree?: ProjectTree | null;
 };
 
+export type CodeCheckItem = {
+  name: string;
+  status: "pass" | "fail" | "warn";
+  detail: string;
+};
+
+export type VerifyNodePushResponse = {
+  node_id: number;
+  node_key: string;
+  node_status: TreeNode["status"];
+  passed: boolean;
+  verdict: string;
+  confidence: number;
+  summary: string;
+  checks: CodeCheckItem[];
+  missing_items: string[];
+  ci_status: {
+    name?: string;
+    status?: string;
+    conclusion?: string | null;
+    head_sha?: string;
+    html_url?: string;
+  } | null;
+  commits_checked: {
+    commit_id: number;
+    sha: string;
+    message: string;
+    author_login: string | null;
+    confidence: number;
+    method: string;
+  }[];
+  ready_to_confirm: boolean;
+};
+
 export type NodeDetail = {
   node: TreeNode;
   title: string;
@@ -241,6 +289,15 @@ export type NodeDetail = {
     verdict: string;
     confidence: number;
     reason: string;
+    passed?: boolean | null;
+    checks?: CodeCheckItem[];
+    missing_items?: string[];
+    ci_status?: {
+      name?: string;
+      status?: string;
+      conclusion?: string | null;
+      html_url?: string;
+    } | null;
   } | null;
 };
 

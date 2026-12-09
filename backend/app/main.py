@@ -1,4 +1,6 @@
-from fastapi import Depends, FastAPI
+import hmac
+
+from fastapi import Depends, FastAPI, HTTPException, Request, status
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -18,6 +20,7 @@ from app.routers.share import router as share_router
 from app.routers.summary import router as summary_router
 from app.routers.tree import router as tree_router
 from app.routers.webhooks import router as webhooks_router
+from app.services.jobs import run_worker_until_empty
 
 app = FastAPI(
     title=settings.PROJECT_NAME,
@@ -26,10 +29,11 @@ app = FastAPI(
     redoc_url="/redoc",
 )
 
-# CORS middleware with restricted origins
+# CORS middleware with configured origins and tunnel regex
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.cors_origins_list,
+    allow_origin_regex=settings.CORS_ORIGIN_REGEX or None,
     allow_credentials=True,
     allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
     allow_headers=["*"],
@@ -65,3 +69,25 @@ async def health_check(db: AsyncSession = Depends(get_db)):
         "database": db_status,
         "environment": settings.ENVIRONMENT,
     }
+
+
+@app.post("/internal/worker/run")
+@app.get("/internal/worker/run")
+async def run_worker_endpoint(
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+):
+    """Drain queued background jobs (for Vercel Cron or serverless triggers)."""
+    expected_secret = settings.CRON_SECRET or settings.SECRET_KEY
+    auth_header = (request.headers.get("authorization") or "").strip()
+    bearer_token = auth_header[7:].strip() if auth_header.lower().startswith("bearer ") else ""
+    provided_secret = (request.headers.get("x-worker-secret") or bearer_token).strip()
+
+    if not provided_secret or not hmac.compare_digest(provided_secret, expected_secret):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Unauthorized worker trigger",
+        )
+
+    processed = await run_worker_until_empty(db, max_jobs=20)
+    return {"status": "ok", "processed": processed}

@@ -1,0 +1,20 @@
+# Keep Vercel Python backend deployment lean (Frontend uses Root Directory = frontend)
+node_modules
+frontend
+backend/.venv
+backend/dev.db
+backend/tests
+backend/.pytest_cache
+backend/.ruff_cache
+ai/tests
+simulator
+docs
+devops
+tree-coordinator
+security
+.git
+.env
+.env.local
+backend/.env
+**/__pycache__
+**/*.pyc

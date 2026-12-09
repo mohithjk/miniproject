@@ -511,3 +511,230 @@ async def test_circular_pivot_detection_and_confirmation_flow(
 
     evt_stmt = select(Event).where(Event.project_id == project_id, Event.type == "project_pivoted")
     assert (await test_db.execute(evt_stmt)).scalar_one_or_none() is not None
+
+
+@pytest.mark.asyncio
+async def test_list_github_repos_flags_connected_projects(client: AsyncClient, create_user):
+    """GET /projects/github/repos returns GitHub repos with connected_project_id populated."""
+    _, _, headers = await create_user(github_id=1201, username="octo_dev")
+
+    with patch("app.services.github.fetch_readme", new_callable=AsyncMock, return_value="# Existing"), \
+         patch("app.services.github.fetch_file_tree", new_callable=AsyncMock, return_value=["README.md"]), \
+         patch("app.services.github.register_webhook", new_callable=AsyncMock, return_value={"id": 1}):
+        created = await client.post(
+            "/projects",
+            json={"repo_owner": "octo_dev", "repo_name": "already-connected", "owner_role": "frontend"},
+            headers=headers,
+        )
+        assert created.status_code == 201
+        connected_id = created.json()["id"]
+
+    mock_repos = [
+        {
+            "id": 1001,
+            "name": "already-connected",
+            "full_name": "octo_dev/already-connected",
+            "owner": "octo_dev",
+            "description": "Connected repo",
+            "private": False,
+            "default_branch": "main",
+            "html_url": "https://github.com/octo_dev/already-connected",
+            "language": "TypeScript",
+            "updated_at": "2026-12-08T10:00:00Z",
+        },
+        {
+            "id": 1002,
+            "name": "fresh-repo",
+            "full_name": "octo_dev/fresh-repo",
+            "owner": "octo_dev",
+            "description": "Not yet connected",
+            "private": False,
+            "default_branch": "main",
+            "html_url": "https://github.com/octo_dev/fresh-repo",
+            "language": "Python",
+            "updated_at": "2026-12-08T09:00:00Z",
+        },
+    ]
+
+    with patch("app.services.github.list_user_repos", new_callable=AsyncMock, return_value=mock_repos):
+        resp = await client.get("/projects/github/repos", headers=headers)
+        assert resp.status_code == 200
+        data = resp.json()
+        assert len(data) == 2
+        assert data[0]["name"] == "already-connected"
+        assert data[0]["connected_project_id"] == connected_id
+        assert data[1]["name"] == "fresh-repo"
+        assert data[1]["connected_project_id"] is None
+
+
+@pytest.mark.asyncio
+async def test_create_github_repo_and_readme_for_plan(
+    client: AsyncClient,
+    create_user,
+    test_db: AsyncSession,
+):
+    """POST /projects/github/repos creates a GitHub repo, commits README.md, analyzes understanding, and creates a project."""
+    user, _, headers = await create_user(github_id=1202, username="builder_dev")
+
+    readme_md = (
+        "# Canopy Planner\n\n"
+        "## Overview\n"
+        "A team project tracker with FastAPI backend and Next.js frontend.\n\n"
+        "## Features\n"
+        "- GitHub OAuth login\n"
+        "- Interactive task DAG\n"
+    )
+    created_repo = {
+        "id": 2001,
+        "name": "canopy-planner",
+        "full_name": "builder_dev/canopy-planner",
+        "owner": "builder_dev",
+        "description": "Team project tracker",
+        "private": False,
+        "default_branch": "main",
+        "html_url": "https://github.com/builder_dev/canopy-planner",
+    }
+
+    with patch("app.services.github.create_repository", new_callable=AsyncMock, return_value=created_repo) as mock_create_repo, \
+         patch("app.services.github.create_or_update_readme", new_callable=AsyncMock, return_value={"commit": {"sha": "abc"}}) as mock_readme, \
+         patch("app.services.github.register_webhook", new_callable=AsyncMock, return_value={"id": 99}):
+        resp = await client.post(
+            "/projects/github/repos",
+            json={
+                "repo_name": "canopy-planner",
+                "description": "Team project tracker",
+                "private": False,
+                "owner_role": "frontend",
+                "readme_content": readme_md,
+            },
+            headers=headers,
+        )
+        assert resp.status_code == 201
+        data = resp.json()
+        assert data["repo_owner"] == "builder_dev"
+        assert data["repo_name"] == "canopy-planner"
+        assert data["readme_text"] == readme_md.strip()
+        assert data["owner_id"] == user.id
+        assert data["plan_status"] == "draft"
+        assert data["understanding_confirmed"] is False
+        assert data["project_understanding"] is not None
+
+        mock_create_repo.assert_awaited_once()
+        mock_readme.assert_awaited_once()
+
+        project_id = data["id"]
+        job = (await test_db.execute(select(Job).where(Job.type == "plan"))).scalar_one_or_none()
+        assert job is not None
+        assert job.payload["project_id"] == project_id
+        assert "Canopy Planner" in job.payload["readme"]
+
+        bad_resp = await client.post(
+            "/projects/github/repos",
+            json={
+                "repo_name": "bad repo name!",
+                "owner_role": "frontend",
+                "readme_content": "# Valid readme",
+            },
+            headers=headers,
+        )
+        assert bad_resp.status_code == 422
+
+
+@pytest.mark.asyncio
+async def test_push_verify_test_code_then_confirm_advances_role_tasks(
+    client: AsyncClient,
+    create_user,
+):
+    """Different teammates get role-matched tasks; verify-push tests pushed code; confirm advances flowchart."""
+    owner, _, owner_headers = await create_user(github_id=1301, username="backend_lead")
+    fe_dev, _, fe_headers = await create_user(github_id=1302, username="frontend_dev")
+
+    with patch("app.services.github.fetch_readme", new_callable=AsyncMock, return_value="# Team App\nFastAPI + Next.js"), \
+         patch("app.services.github.fetch_file_tree", new_callable=AsyncMock, return_value=["README.md"]), \
+         patch("app.services.github.register_webhook", new_callable=AsyncMock, return_value={"id": 1}):
+        created = await client.post(
+            "/projects",
+            json={"repo_owner": "backend_lead", "repo_name": "team-flow", "owner_role": "backend"},
+            headers=owner_headers,
+        )
+        assert created.status_code == 201
+        project_id = created.json()["id"]
+
+    # Add frontend teammate
+    add_mem = await client.post(
+        f"/projects/{project_id}/members",
+        json={"role": "frontend", "user_id": fe_dev.id},
+        headers=owner_headers,
+    )
+    assert add_mem.status_code == 201
+
+    # Confirm understanding -> generates initial backend node assigned to backend_lead
+    confirm_res = await client.post(
+        f"/projects/{project_id}/confirm-understanding",
+        json={"roles": ["backend", "frontend"]},
+        headers=owner_headers,
+    )
+    assert confirm_res.status_code == 200
+    first_node = confirm_res.json()["initial_node"]
+    assert first_node["status"] == "ready"
+    assert first_node["owner_id"] == owner.id
+
+    # Developer pushes code and tests it via /verify-push
+    recent_commits = [
+        {
+            "sha": "abc1234567890",
+            "message": f"feat({first_node['key']}): implement initial setup",
+            "author_login": "backend_lead",
+            "committed_at": "2026-12-09T00:00:00Z",
+        }
+    ]
+    commit_detail = {
+        "sha": "abc1234567890",
+        "files": [
+            {
+                "filename": "backend/app/main.py",
+                "status": "added",
+                "additions": 42,
+                "deletions": 0,
+                "patch": "@@ -0,0 +1,5 @@\n+from fastapi import FastAPI\n+app = FastAPI()",
+            }
+        ],
+    }
+    ci_run = {"name": "CI", "status": "completed", "conclusion": "success", "head_sha": "abc1234567890"}
+
+    with patch("app.services.github.list_recent_commits", new_callable=AsyncMock, return_value=recent_commits), \
+         patch("app.services.github.fetch_commit", new_callable=AsyncMock, return_value=commit_detail), \
+         patch("app.services.github.fetch_latest_workflow_status", new_callable=AsyncMock, return_value=ci_run):
+        verify_res = await client.post(
+            f"/projects/{project_id}/nodes/{first_node['id']}/verify-push",
+            headers=owner_headers,
+        )
+        assert verify_res.status_code == 200
+        vdata = verify_res.json()
+        assert vdata["passed"] is True
+        assert vdata["verdict"] == "done"
+        assert vdata["ready_to_confirm"] is True
+        assert vdata["node_status"] == "in_progress"
+        assert len(vdata["checks"]) >= 2
+        assert len(vdata["commits_checked"]) == 1
+
+    # Node detail persists the structured test report & matched commit
+    detail_res = await client.get(f"/nodes/{first_node['id']}", headers=fe_headers)
+    assert detail_res.status_code == 200
+    ddata = detail_res.json()
+    assert len(ddata["commits"]) == 1
+    assert ddata["latest_ai_decision"]["passed"] is True
+    assert len(ddata["latest_ai_decision"]["checks"]) >= 2
+
+    # Confirming advances flowchart and assigns next frontend task to frontend_dev
+    adv_res = await client.post(
+        f"/projects/{project_id}/nodes/{first_node['id']}/advance",
+        headers=owner_headers,
+    )
+    assert adv_res.status_code == 200
+    adv_data = adv_res.json()
+    assert adv_data["completed_node"]["status"] == "done"
+    assert len(adv_data["new_nodes"]) >= 1
+    next_node = adv_data["new_nodes"][0]
+    assert next_node["role"] == "frontend"
+    assert next_node["owner_id"] == fe_dev.id

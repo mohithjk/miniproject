@@ -366,3 +366,85 @@ async def test_revise_project_understanding_and_pivot_next_node(monkeypatch):
     )
     assert len(next_res["nodes"]) == 1
     assert next_res["nodes"][0]["depends_on_keys"] == ["pivot_2"]
+
+
+@pytest.mark.asyncio
+async def test_summarize_readme_and_groq_api_key_handling(monkeypatch):
+    monkeypatch.setattr(settings, "AI_API_BASE_URL", "https://api.groq.com/openai/v1")
+    monkeypatch.setattr(settings, "AI_MODEL", "openai/gpt-oss-120b")
+    monkeypatch.setattr(settings, "AI_API_KEY", "")
+    monkeypatch.setattr(settings, "GROQ_API_KEY", "")
+
+    assert ai_interface.is_configured() is False
+    with pytest.raises(ai_interface.AIServiceError, match="Groq API key is missing"):
+        await ai_interface.summarize_readme("acme", "demo", "# Demo")
+
+    monkeypatch.setattr(settings, "GROQ_API_KEY", "gsk_test_groq_key")
+    assert ai_interface.is_configured() is True
+
+    install_response(
+        monkeypatch,
+        {
+            "project_name": "Demo App",
+            "purpose": "Coordinates team engineering workflows.",
+            "problem_solved": "Eliminates manual dependency tracking.",
+            "features": ["GitHub OAuth", "Live dependency tree"],
+            "tech_stack": {
+                "languages": ["Python", "TypeScript"],
+                "frameworks": ["FastAPI", "Next.js"],
+                "tools": ["Docker"],
+                "databases": ["PostgreSQL"],
+            },
+            "work_by_role": {
+                "frontend": ["Build dashboard UI"],
+                "backend": ["Implement API endpoints"],
+                "ai_ml": [],
+                "security": [],
+                "devops": [],
+            },
+            "uncertain_items": [],
+            "confidence": "high",
+            "confidence_reason": "Clear README structure and stack.",
+        },
+    )
+
+    summary = await ai_interface.summarize_readme(
+        repo_owner="acme",
+        repo_name="demo",
+        readme_text="# Demo App\nCoordinates team engineering workflows.",
+        file_tree=["backend/app/main.py", "frontend/app/page.tsx"],
+    )
+    assert summary["project_name"] == "Demo App"
+    assert summary["confidence"] == "high"
+    assert MockClient.request["url"] == "https://api.groq.com/openai/v1/chat/completions"
+    assert MockClient.request["headers"]["Authorization"] == "Bearer gsk_test_groq_key"
+    assert MockClient.request["payload"]["model"] == "openai/gpt-oss-120b"
+
+
+@pytest.mark.asyncio
+async def test_generate_next_nodes_coerces_string_path_hints(monkeypatch):
+    install_response(
+        monkeypatch,
+        {
+            "nodes": [
+                {
+                    "key": "n2",
+                    "title": "Build Chat UI",
+                    "description": "Create chat components",
+                    "role": "frontend",
+                    "done_criteria": "Chat renders messages",
+                    "path_hints": "frontend/components/ChatWindow.tsx",
+                    "depends_on_keys": "n1",
+                }
+            ],
+            "project_complete": False,
+        },
+    )
+    res = await ai_interface.generate_next_nodes(
+        project_understanding={"summary": "Chat app", "already_built": [], "remaining_goals": ["Chat UI"], "suggested_roles": ["frontend"]},
+        completed_nodes=[{"key": "n1", "title": "Setup"}],
+        active_nodes=[],
+        available_roles=["frontend"],
+    )
+    assert res["nodes"][0]["path_hints"] == ["frontend/components/ChatWindow.tsx"]
+    assert res["nodes"][0]["depends_on_keys"] == ["n1"]

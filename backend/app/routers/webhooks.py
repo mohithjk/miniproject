@@ -10,11 +10,12 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth import decrypt_token
+from app.config import settings
 from app.db import AsyncSessionLocal, get_db
 from app.models import Commit, Event, Job, Node, Project, User, WebhookDelivery
 from app.rate_limiter import RateLimiter
 from app.services import github
-from app.services.jobs import find_tag_in_text
+from app.services.jobs import find_tag_in_text, run_worker_until_empty
 
 router = APIRouter(prefix="/webhooks", tags=["webhooks"])
 webhook_limiter = RateLimiter(requests_limit=120, window_seconds=60)
@@ -243,6 +244,9 @@ async def _process_event_with_db(db: AsyncSession, project_id: int, event_type: 
         await _handle_pr_event(db, project_id, payload)
     elif event_type == "workflow_run":
         await _handle_workflow_event(db, project_id, payload)
+
+    if settings.INLINE_WORKER:
+        await run_worker_until_empty(db, max_jobs=10)
 
 
 async def process_webhook_event(

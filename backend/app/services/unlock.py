@@ -193,6 +193,36 @@ async def _resolve_unique_role_owner(project_id: int, role: str, db: AsyncSessio
     return None
 
 
+async def _pick_role_owner(project_id: int, role: str, db: AsyncSession) -> Optional[int]:
+    """
+    Assign a role owner for incremental flowchart tasks:
+    - If one member holds the role, assign them.
+    - If multiple members share the role, assign the one with the fewest active tasks.
+    """
+    stmt = select(Member).where(Member.project_id == project_id, Member.role == role).order_by(Member.id.asc())
+    role_members = (await db.execute(stmt)).scalars().all()
+    if not role_members:
+        return None
+    if len(role_members) == 1:
+        return role_members[0].user_id
+
+    candidate_ids = [m.user_id for m in role_members]
+    active_nodes = (
+        await db.execute(
+            select(Node.owner_id).where(
+                Node.project_id == project_id,
+                Node.status.in_(["ready", "in_progress"]),
+                Node.owner_id.in_(candidate_ids),
+            )
+        )
+    ).scalars().all()
+    counts = {uid: 0 for uid in candidate_ids}
+    for uid in active_nodes:
+        if uid in counts:
+            counts[uid] += 1
+    return min(candidate_ids, key=lambda uid: counts[uid])
+
+
 async def _project_available_roles(project: Project, db: AsyncSession) -> list[str]:
     """Collect active member roles, falling back to confirmed/suggested understanding roles."""
     members = (
@@ -313,7 +343,7 @@ async def initialize_first_node(project: Project, db: AsyncSession) -> Node:
     )
     first_spec = ai_res["nodes"][0]
     role = str(first_spec["role"])
-    owner_id = await _resolve_unique_role_owner(project.id, role, db)
+    owner_id = await _pick_role_owner(project.id, role, db)
     if owner_id is None:
         owner_id = project.owner_id
 
@@ -436,7 +466,7 @@ async def advance_node_incremental(
     for spec in ai_res.get("nodes", []):
         node_key = _unique_node_key(spec["key"], existing_keys)
         role = str(spec["role"])
-        owner_id = await _resolve_unique_role_owner(project.id, role, db)
+        owner_id = await _pick_role_owner(project.id, role, db)
         new_node = Node(
             project_id=project.id,
             key=node_key,

@@ -14,6 +14,7 @@ import {
   getMockSummaryVersions,
   getMockViewerTree,
   listMockInvites,
+  mockGithubRepos,
   mockMembers,
   mockNotifications,
   mockProjects,
@@ -32,6 +33,7 @@ import type {
   CheckIdeaChangeResponse,
   ConfirmPivotResponse,
   ConfirmUnderstandingResponse,
+  GithubRepo,
   InviteType,
   Member,
   MentorProjectCard,
@@ -48,6 +50,7 @@ import type {
   Role,
   ShareLink,
   SummaryVersion,
+  VerifyNodePushResponse,
   ViewerTree,
 } from "@/lib/types";
 
@@ -65,6 +68,9 @@ function apiBaseUrl() {
   const baseUrl = process.env.NEXT_PUBLIC_API_URL?.replace(/\/$/, "");
   if (!baseUrl) {
     throw new ApiError("Unable to connect to the project service. Please try again later.", 503);
+  }
+  if (typeof window === "undefined" && baseUrl.startsWith("/")) {
+    return (process.env.BACKEND_INTERNAL_URL || "http://127.0.0.1:8000").replace(/\/$/, "");
   }
   return baseUrl;
 }
@@ -135,6 +141,82 @@ export const api = {
   getProjects() {
     if (useMockData) return Promise.resolve(mockProjects);
     return request<Project[]>("/projects");
+  },
+
+  getGithubRepos() {
+    if (useMockData) {
+      return Promise.resolve(
+        mockGithubRepos.map((repo) => {
+          const matched = mockProjects.find(
+            (p) =>
+              p.repo_owner.toLowerCase() === repo.owner.toLowerCase() &&
+              p.repo_name.toLowerCase() === repo.name.toLowerCase(),
+          );
+          return {
+            ...repo,
+            connected_project_id: matched?.id ?? repo.connected_project_id,
+          };
+        }),
+      );
+    }
+    return request<GithubRepo[]>("/projects/github/repos");
+  },
+
+  async createGithubRepoProject(params: {
+    repoName: string;
+    description?: string;
+    isPrivate?: boolean;
+    ownerRole: Role;
+    readmeContent: string;
+  }) {
+    if (useMockData) {
+      await new Promise((resolve) => setTimeout(resolve, 1200));
+
+      const newId = Math.max(0, ...mockProjects.map((item) => item.id)) + 1;
+      const project: Project = {
+        id: newId,
+        owner_id: mockUser.id,
+        repo_owner: mockUser.githubUsername,
+        repo_name: params.repoName,
+        plan_status: "draft",
+        status: "pending_summary",
+        summary_confirmed: false,
+        summary_status: "pending_confirmation",
+        confirmed_by: null,
+        confirmed_at: null,
+        created_at: new Date().toISOString(),
+      };
+      mockProjects.unshift(project);
+      mockGithubRepos.unshift({
+        id: Date.now(),
+        name: params.repoName,
+        full_name: `${mockUser.githubUsername}/${params.repoName}`,
+        owner: mockUser.githubUsername,
+        description: params.description || "",
+        private: Boolean(params.isPrivate),
+        default_branch: "main",
+        html_url: `https://github.com/${mockUser.githubUsername}/${params.repoName}`,
+        language: null,
+        updated_at: new Date().toISOString(),
+        connected_project_id: newId,
+      });
+      addMockMember(project.id, params.ownerRole);
+      const summary = getMockSummary(newId);
+      summary.readme_raw = params.readmeContent;
+      if (params.description) summary.purpose = params.description;
+      return project;
+    }
+
+    return request<Project>("/projects/github/repos", {
+      method: "POST",
+      body: JSON.stringify({
+        repo_name: params.repoName,
+        description: params.description ?? "",
+        private: Boolean(params.isPrivate),
+        owner_role: params.ownerRole,
+        readme_content: params.readmeContent,
+      }),
+    });
   },
 
   async createProject(repoOwner: string, repoName: string, ownerRole: Role) {
@@ -416,6 +498,32 @@ export const api = {
       return Promise.resolve(confirmMockNode(nodeId));
     }
     return request<{ status: string; node_id: number; node_status: string }>(`/nodes/${nodeId}/confirm`, {
+      method: "POST",
+    });
+  },
+
+  verifyNodePush(projectId: number, nodeId: number) {
+    if (useMockData) {
+      const detail = getMockNodeDetail(nodeId);
+      return Promise.resolve<VerifyNodePushResponse>({
+        node_id: nodeId,
+        node_key: detail?.node.key ?? `n${nodeId}`,
+        node_status: "in_progress",
+        passed: true,
+        verdict: "done",
+        confidence: 0.92,
+        summary: "Latest pushed commit satisfies the task done criteria with no blocking issues.",
+        checks: [
+          { name: "Pushed commits found", status: "pass", detail: "Verified latest commit on GitHub." },
+          { name: "Done criteria check", status: "pass", detail: "Implementation matches expected deliverables." },
+        ],
+        missing_items: [],
+        ci_status: { name: "CI", status: "completed", conclusion: "success" },
+        commits_checked: detail?.commits ?? [],
+        ready_to_confirm: true,
+      });
+    }
+    return request<VerifyNodePushResponse>(`/projects/${projectId}/nodes/${nodeId}/verify-push`, {
       method: "POST",
     });
   },

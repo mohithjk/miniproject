@@ -3,7 +3,22 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
-import { ArrowLeft, Check, Clock3, Eye, GitBranch, GitCommitHorizontal, RefreshCw, Sparkles, UsersRound, X } from "lucide-react";
+import {
+  AlertTriangle,
+  ArrowLeft,
+  Check,
+  CheckCircle2,
+  Clock3,
+  Eye,
+  FlaskConical,
+  GitBranch,
+  GitCommitHorizontal,
+  RefreshCw,
+  Sparkles,
+  UsersRound,
+  X,
+  XCircle,
+} from "lucide-react";
 import { Brand } from "@/components/Brand";
 import { DemoController } from "@/components/DemoController";
 import { NotificationBell } from "@/components/NotificationBell";
@@ -32,6 +47,9 @@ export default function ProjectTreePage() {
   const [detailLoading, setDetailLoading] = useState(false);
   const [nextWork, setNextWork] = useState<NextWorkRecommendation | null>(null);
   const [nextWorkLoading, setNextWorkLoading] = useState(false);
+  const [testingPush, setTestingPush] = useState(false);
+  const [testPushError, setTestPushError] = useState("");
+  const [taskFilter, setTaskFilter] = useState<"all" | "mine">("all");
   const [confirming, setConfirming] = useState(false);
   const [assigningOwner, setAssigningOwner] = useState(false);
   const [pivotSummary, setPivotSummary] = useState("");
@@ -80,6 +98,7 @@ export default function ProjectTreePage() {
     setSelectedNode(null);
     setDetail(null);
     setOwnerError("");
+    setTestPushError("");
   }, []);
 
   const refreshTree = useCallback(async (includeDetail = false) => {
@@ -221,6 +240,7 @@ export default function ProjectTreePage() {
     }
     selectedNodeId.current = node.id;
     setOwnerError("");
+    setTestPushError("");
     setSelectedNode(node);
     void loadNodeDetail(node.id);
   }, [loadNodeDetail]);
@@ -276,6 +296,28 @@ export default function ProjectTreePage() {
       }
     } finally {
       setAssigningOwner(false);
+    }
+  }
+
+  async function verifyPushedCode() {
+    if (!detail || testingPush) return;
+    setTestingPush(true);
+    setTestPushError("");
+    try {
+      await api.verifyNodePush(projectId, detail.node.id);
+      const updatedDetail = await api.getNodeDetail(detail.node.id);
+      setDetail(updatedDetail);
+      await refreshTree(false);
+    } catch (requestError: unknown) {
+      if (!handleAuthError(requestError)) {
+        setTestPushError(
+          requestError instanceof Error
+            ? requestError.message
+            : "Could not sync GitHub push and test code right now.",
+        );
+      }
+    } finally {
+      setTestingPush(false);
     }
   }
 
@@ -381,6 +423,30 @@ export default function ProjectTreePage() {
   );
   const aiDecision = detail?.latest_ai_decision;
   const aiNeedsConfirmation = aiDecision?.verdict === "done" && aiDecision.confidence < 0.8;
+  const codeTestPassed = aiDecision?.passed === true || aiDecision?.verdict === "done";
+  const myActiveTasks = tree && user
+    ? tree.nodes.filter(
+        (n) =>
+          (n.status === "ready" || n.status === "in_progress")
+          && (n.owner_id === user.id || (n.owner_id === null && project?.owner_id === user.id)),
+      )
+    : [];
+  const filteredTree: ProjectTree | null = tree
+    ? taskFilter === "mine" && user
+      ? (() => {
+          const myNodeIds = new Set(
+            tree.nodes
+              .filter((n) => n.owner_id === user.id || n.node_type === "pivot")
+              .map((n) => n.id),
+          );
+          return {
+            ...tree,
+            nodes: tree.nodes.filter((n) => myNodeIds.has(n.id)),
+            edges: tree.edges.filter((e) => myNodeIds.has(e.from_node) && myNodeIds.has(e.to_node)),
+          };
+        })()
+      : tree
+    : null;
 
   return (
     <main className="tree-page">
@@ -568,8 +634,44 @@ export default function ProjectTreePage() {
               </div>
             )}
 
+            {!isUserMentor && (
+              <div className="role-tasks-bar">
+                <div className="role-filter-pills" role="group" aria-label="Filter flowchart tasks">
+                  <button
+                    className={`role-filter-pill ${taskFilter === "all" ? "active" : ""}`}
+                    onClick={() => setTaskFilter("all")}
+                    type="button"
+                  >
+                    All team tasks ({tree.nodes.filter((n) => n.status !== "archived").length})
+                  </button>
+                  <button
+                    className={`role-filter-pill ${taskFilter === "mine" ? "active" : ""}`}
+                    onClick={() => setTaskFilter("mine")}
+                    type="button"
+                  >
+                    My assigned tasks ({myActiveTasks.length} active)
+                  </button>
+                </div>
+                {myActiveTasks.length > 0 && (
+                  <div className="my-task-quick-links">
+                    <span>Your turn:</span>
+                    {myActiveTasks.map((task) => (
+                      <button
+                        className="my-task-chip"
+                        key={task.id}
+                        onClick={() => selectNode(task)}
+                        type="button"
+                      >
+                        {task.key}: {task.title}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+
             <div className="tree-workspace">
-              <TreeCanvas onSelectNode={selectNode} pollError={pollError} tree={tree} />
+              <TreeCanvas onSelectNode={selectNode} pollError={pollError} tree={filteredTree ?? tree} />
             </div>
 
             {selectedNode && (
@@ -684,25 +786,102 @@ export default function ProjectTreePage() {
                         ) : <p>No matched commits yet.</p>}
                       </section>
                       <section>
-                        <h3>AI assessment</h3>
+                        <h3>Code test &amp; AI verification</h3>
                         {aiDecision ? (
-                          <div className={`ai-decision${aiNeedsConfirmation ? " ai-decision-prompt" : ""}`}>
+                          <div
+                            className={`ai-decision${
+                              codeTestPassed
+                                ? " ai-decision-passed"
+                                : aiNeedsConfirmation
+                                  ? " ai-decision-prompt"
+                                  : " ai-decision-failed"
+                            }`}
+                          >
                             <strong>
-                              {aiNeedsConfirmation
-                                ? `AI thinks this is done (${formatConfidence(aiDecision.confidence)}). Confirm?`
-                                : `${aiDecision.verdict.replace("_", " ")} · ${formatConfidence(aiDecision.confidence)}`}
+                              {codeTestPassed
+                                ? `Tests passed (${formatConfidence(aiDecision.confidence)}) — Ready to confirm`
+                                : `Needs fixes before confirming (${formatConfidence(aiDecision.confidence)})`}
                             </strong>
                             <p>{aiDecision.reason || "No explanation provided."}</p>
+                            {aiDecision.ci_status?.conclusion && (
+                              <p className="ci-status-line">
+                                GitHub Actions ({aiDecision.ci_status.name || "CI"}):{" "}
+                                <strong>{aiDecision.ci_status.conclusion}</strong>
+                              </p>
+                            )}
+                            {aiDecision.checks && aiDecision.checks.length > 0 && (
+                              <ul className="code-check-list">
+                                {aiDecision.checks.map((chk, idx) => (
+                                  <li className={`code-check-item check-${chk.status}`} key={`${chk.name}-${idx}`}>
+                                    {chk.status === "pass" ? (
+                                      <CheckCircle2 aria-hidden="true" size={14} />
+                                    ) : chk.status === "fail" ? (
+                                      <XCircle aria-hidden="true" size={14} />
+                                    ) : (
+                                      <AlertTriangle aria-hidden="true" size={14} />
+                                    )}
+                                    <div>
+                                      <strong>{chk.name}</strong>
+                                      {chk.detail && <span>{chk.detail}</span>}
+                                    </div>
+                                  </li>
+                                ))}
+                              </ul>
+                            )}
+                            {aiDecision.missing_items && aiDecision.missing_items.length > 0 && (
+                              <div className="missing-items-box">
+                                <strong>Still needed before confirming:</strong>
+                                <ul>
+                                  {aiDecision.missing_items.map((item) => (
+                                    <li key={item}>{item}</li>
+                                  ))}
+                                </ul>
+                              </div>
+                            )}
                           </div>
-                        ) : <p>The AI hasn&apos;t made a completion assessment yet.</p>}
+                        ) : (
+                          <p>Push your code to GitHub, then click below to test it before confirming.</p>
+                        )}
+                        {testPushError && (
+                          <p className="error-message" role="alert" style={{ marginTop: "8px" }}>
+                            {testPushError}
+                          </p>
+                        )}
                       </section>
-                      {canConfirm && (
-                        <button className="primary-button confirm-button" disabled={confirming} onClick={confirmCompletion} type="button">
-                          <Check aria-hidden="true" size={17} />
-                          {useMockData
-                            ? confirming ? "Confirming..." : "Confirm completion"
-                            : confirming ? "Generating next step..." : "Complete & Generate Next Step"}
-                        </button>
+                      {!isUserMentor && (detail.status === "ready" || detail.status === "in_progress") && (
+                        <div className="node-workflow-actions">
+                          <button
+                            className={codeTestPassed ? "secondary-button confirm-button" : "primary-button confirm-button"}
+                            disabled={testingPush || confirming}
+                            onClick={() => void verifyPushedCode()}
+                            type="button"
+                          >
+                            <FlaskConical aria-hidden="true" size={16} />
+                            {testingPush
+                              ? "Syncing GitHub push & testing code..."
+                              : aiDecision
+                                ? "Re-test Latest GitHub Push"
+                                : "Check Push & Test Code"}
+                          </button>
+
+                          {canConfirm && (
+                            <button
+                              className={codeTestPassed ? "primary-button confirm-button" : "secondary-button confirm-button"}
+                              disabled={confirming || testingPush}
+                              onClick={confirmCompletion}
+                              type="button"
+                            >
+                              <Check aria-hidden="true" size={17} />
+                              {useMockData
+                                ? confirming ? "Confirming..." : "Confirm completion"
+                                : confirming
+                                  ? "Running next flowchart step..."
+                                  : codeTestPassed
+                                    ? "Confirm & Run Next Step"
+                                    : "Confirm & Run Next Anyway"}
+                            </button>
+                          )}
+                        </div>
                       )}
                       {!canConfirm && !isUserMentor && aiNeedsConfirmation && (
                         <p className="confirm-owner-note">Only this work item&apos;s owner or the project owner can confirm completion.</p>

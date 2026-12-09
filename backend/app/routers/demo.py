@@ -17,7 +17,7 @@ class DemoNextWorkRequest(BaseModel):
 
 @router.post("/plan")
 async def generate_demo_plan(body: DemoPlanRequest):
-    """Generate an Ollama plan without GitHub authentication."""
+    """Generate a Groq AI plan without GitHub authentication."""
     return await ai_interface.generate_plan(
         readme=body.readme,
         file_tree=body.file_tree,
@@ -27,5 +27,5 @@ async def generate_demo_plan(body: DemoPlanRequest):
 
 @router.post("/next-work")
 async def recommend_demo_next_work(body: DemoNextWorkRequest):
-    """Recommend next work using Ollama without GitHub authentication."""
+    """Recommend next work using Groq AI without GitHub authentication."""
     return await ai_interface.recommend_next_work(body.nodes, body.commits)

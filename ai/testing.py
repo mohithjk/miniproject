@@ -259,6 +259,57 @@ def mock_ai_provider(monkeypatch):
                         ],
                         "project_complete": False,
                     }
+            elif system_prompt.startswith("Summarize the repository README"):
+                from app.services.summary import analyze_readme
+
+                analyzed = analyze_readme(
+                    repo_owner=user_payload.get("repo_owner") or "owner",
+                    repo_name=user_payload.get("repo_name") or "repo",
+                    readme_text=user_payload.get("readme") or "",
+                    file_tree=user_payload.get("file_tree") or [],
+                    notes=user_payload.get("notes") or None,
+                    previous_answers=user_payload.get("previous_answers") or {},
+                )
+                result = {
+                    "project_name": analyzed["project_name"],
+                    "purpose": analyzed["purpose"],
+                    "problem_solved": analyzed["problem_solved"],
+                    "features": analyzed["features"],
+                    "tech_stack": analyzed["tech_stack"],
+                    "work_by_role": analyzed["work_by_role"],
+                    "uncertain_items": analyzed["uncertain_items"],
+                    "confidence": analyzed["confidence"],
+                    "confidence_reason": analyzed["confidence_reason"],
+                }
+            elif system_prompt.startswith("You are a strict senior code reviewer"):
+                commits = user_payload.get("commits") or []
+                diffs = user_payload.get("code_diffs") or []
+                has_code = bool(commits or diffs)
+                result = {
+                    "passed": has_code,
+                    "verdict": "done" if has_code else "not_done",
+                    "confidence": 0.9 if has_code else 0.2,
+                    "summary": (
+                        "Pushed commits and code diff satisfy the task done criteria."
+                        if has_code
+                        else "No pushed commits found yet for this task."
+                    ),
+                    "checks": [
+                        {
+                            "name": "Pushed commits detected",
+                            "status": "pass" if has_code else "fail",
+                            "detail": f"Found {len(commits)} commit(s) and {len(diffs)} file diff(s)."
+                            if has_code
+                            else "Push your implementation to GitHub first.",
+                        },
+                        {
+                            "name": "Done criteria verification",
+                            "status": "pass" if has_code else "fail",
+                            "detail": "Diff aligns with task requirements." if has_code else "Implementation missing.",
+                        },
+                    ],
+                    "missing_items": [] if has_code else ["Push code implementing this task to GitHub."],
+                }
             elif system_prompt.startswith("Match the commit"):
                 candidates = user_payload["candidate_nodes"]
                 result = {

@@ -137,6 +137,38 @@ class ProjectCreate(BaseModel):
     owner_role: RoleEnum = Field(default=RoleEnum.backend, description="Role assigned to project creator")
 
 
+class GithubRepoResponse(BaseModel):
+    id: int
+    name: str
+    full_name: str
+    owner: str
+    description: str = ""
+    private: bool = False
+    default_branch: str = "main"
+    html_url: str = ""
+    language: Optional[str] = None
+    updated_at: Optional[str] = None
+    connected_project_id: Optional[int] = None
+
+
+class CreateGithubRepoProjectRequest(BaseModel):
+    repo_name: str = Field(..., min_length=1, max_length=100, description="New GitHub repository name")
+    description: str = Field(default="", max_length=350)
+    private: bool = False
+    owner_role: RoleEnum = Field(default=RoleEnum.backend, description="Role assigned to project creator")
+    readme_content: str = Field(..., min_length=1, max_length=50000, description="Initial README.md used to build the project plan")
+
+    @model_validator(mode="after")
+    def validate_repo_name(self):
+        cleaned = self.repo_name.strip()
+        if not re.fullmatch(r"[A-Za-z0-9._-]{1,100}", cleaned) or cleaned in {".", ".."}:
+            raise ValueError("Repository name may only contain letters, numbers, hyphens, underscores, and dots.")
+        self.repo_name = cleaned
+        if not self.readme_content.strip():
+            raise ValueError("README content is required to generate your project plan.")
+        return self
+
+
 class ProjectResponse(BaseModel):
     id: int
     owner_id: int
@@ -252,8 +284,16 @@ class PlanNodeSchema(BaseModel):
     @classmethod
     def normalize_dependencies(cls, data: Any):
         if isinstance(data, dict):
-            if "dependencies" in data and "depends_on" not in data:
-                data["depends_on"] = data["dependencies"]
+            updated = dict(data)
+            if "dependencies" in updated and "depends_on" not in updated:
+                updated["depends_on"] = updated["dependencies"]
+            for field_name in ("path_hints", "depends_on"):
+                val = updated.get(field_name)
+                if val is None:
+                    updated[field_name] = []
+                elif isinstance(val, str):
+                    updated[field_name] = [val.strip()] if val.strip() else []
+            return updated
         return data
 
 
@@ -380,10 +420,35 @@ class NodeOwnerInfo(BaseModel):
     avatar_url: Optional[str] = None
 
 
+class CodeCheckItemSchema(BaseModel):
+    name: str
+    status: Literal["pass", "fail", "warn"] = "warn"
+    detail: str = ""
+
+
 class AIDecisionInfo(BaseModel):
     verdict: str
     confidence: float
     reason: str
+    passed: Optional[bool] = None
+    checks: list[CodeCheckItemSchema] = Field(default_factory=list)
+    missing_items: list[str] = Field(default_factory=list)
+    ci_status: Optional[dict[str, Any]] = None
+
+
+class VerifyNodePushResponse(BaseModel):
+    node_id: int
+    node_key: str
+    node_status: str
+    passed: bool
+    verdict: str
+    confidence: float
+    summary: str
+    checks: list[CodeCheckItemSchema] = Field(default_factory=list)
+    missing_items: list[str] = Field(default_factory=list)
+    ci_status: Optional[dict[str, Any]] = None
+    commits_checked: list[MatchedCommitDetail] = Field(default_factory=list)
+    ready_to_confirm: bool = False
 
 
 class NodeDetailResponse(BaseModel):

@@ -38,10 +38,11 @@ services:
       - GITHUB_CLIENT_ID=${GITHUB_CLIENT_ID:-}
       - GITHUB_CLIENT_SECRET=${GITHUB_CLIENT_SECRET:-}
       - GITHUB_REDIRECT_URI=${GITHUB_REDIRECT_URI:-http://localhost:3000/auth/callback}
-      - AI_API_BASE_URL=${AI_API_BASE_URL:-}
+      - AI_API_BASE_URL=${AI_API_BASE_URL:-https://api.groq.com/openai/v1}
       - AI_API_KEY=${AI_API_KEY:-}
-      - AI_MODEL=${AI_MODEL:-}
-      - AI_TIMEOUT_SECONDS=${AI_TIMEOUT_SECONDS:-30}
+      - GROQ_API_KEY=${GROQ_API_KEY:-}
+      - AI_MODEL=${AI_MODEL:-openai/gpt-oss-120b}
+      - AI_TIMEOUT_SECONDS=${AI_TIMEOUT_SECONDS:-60}
     depends_on:
       postgres:
         condition: service_healthy
@@ -63,10 +64,11 @@ services:
       - GITHUB_CLIENT_ID=${GITHUB_CLIENT_ID:-}
       - GITHUB_CLIENT_SECRET=${GITHUB_CLIENT_SECRET:-}
       - GITHUB_REDIRECT_URI=${GITHUB_REDIRECT_URI:-http://localhost:3000/auth/callback}
-      - AI_API_BASE_URL=${AI_API_BASE_URL:-}
+      - AI_API_BASE_URL=${AI_API_BASE_URL:-https://api.groq.com/openai/v1}
       - AI_API_KEY=${AI_API_KEY:-}
-      - AI_MODEL=${AI_MODEL:-}
-      - AI_TIMEOUT_SECONDS=${AI_TIMEOUT_SECONDS:-30}
+      - GROQ_API_KEY=${GROQ_API_KEY:-}
+      - AI_MODEL=${AI_MODEL:-openai/gpt-oss-120b}
+      - AI_TIMEOUT_SECONDS=${AI_TIMEOUT_SECONDS:-60}
     depends_on:
       postgres:
         condition: service_healthy

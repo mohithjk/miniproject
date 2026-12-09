@@ -1,4 +1,5 @@
 """README parsing and structured project summary generation service."""
+import logging
 import re
 from datetime import datetime, timezone
 from typing import Any, Optional
@@ -8,6 +9,8 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import Project, ProjectSummary
+
+logger = logging.getLogger(__name__)
 
 MAX_README_CHARS = 16000
 
@@ -664,6 +667,45 @@ async def create_summary_version(
         notes=notes,
         previous_answers=previous_answers,
     )
+
+    # Use Groq / configured LLM to generate the structured README summary when content is present
+    from ai import ai_interface
+
+    has_input = bool((project.readme_text or "").strip()) or bool((notes or "").strip())
+    if has_input and ai_interface.is_configured():
+        try:
+            llm_summary = await ai_interface.summarize_readme(
+                repo_owner=project.repo_owner,
+                repo_name=project.repo_name,
+                readme_text=analyzed["readme_raw"] or (project.readme_text or ""),
+                file_tree=file_tree,
+                notes=notes,
+                previous_answers=previous_answers,
+            )
+            uncertain_items = llm_summary.get("uncertain_items") or []
+            for item in uncertain_items:
+                if isinstance(item, dict) and item.get("id") in previous_answers and not item.get("user_answer"):
+                    item["user_answer"] = previous_answers[str(item["id"])]
+            analyzed.update(
+                {
+                    "project_name": llm_summary["project_name"][:255],
+                    "purpose": llm_summary["purpose"],
+                    "problem_solved": llm_summary["problem_solved"],
+                    "features": llm_summary["features"][:8],
+                    "tech_stack": llm_summary["tech_stack"],
+                    "work_by_role": llm_summary["work_by_role"],
+                    "uncertain_items": uncertain_items,
+                    "confidence": llm_summary["confidence"],
+                    "confidence_reason": llm_summary["confidence_reason"],
+                }
+            )
+        except Exception as exc:
+            logger.warning(
+                "LLM README summary failed for %s/%s, falling back to parser: %s",
+                project.repo_owner,
+                project.repo_name,
+                exc,
+            )
 
     next_version = (previous_summary.version + 1) if previous_summary else 1
     summary = ProjectSummary(

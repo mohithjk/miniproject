@@ -110,6 +110,10 @@ async def get_node_detail(
                 verdict=p.get("verdict", "unknown"),
                 confidence=float(p.get("confidence", 0.0)),
                 reason=p.get("reason", ""),
+                passed=p.get("passed"),
+                checks=p.get("checks") or [],
+                missing_items=p.get("missing_items") or [],
+                ci_status=p.get("ci_status"),
             )
             break
 

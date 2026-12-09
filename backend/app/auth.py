@@ -13,7 +13,7 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.config import settings
+from app.config import resolve_redirect_uri, settings
 from app.db import get_db
 from app.models import Member, Project, User
 from app.schemas import TokenResponse, UserResponse
@@ -209,6 +209,7 @@ def create_oauth_state(
     redirect_to: Optional[str],
     role: Optional[str],
     purpose: str = "github_oauth_state",
+    redirect_uri: Optional[str] = None,
 ) -> str:
     """Create a short-lived signed JWT carrying validated OAuth redirect & role."""
     now = datetime.now(timezone.utc)
@@ -217,17 +218,18 @@ def create_oauth_state(
         "nonce": secrets.token_urlsafe(16),
         "redirect": redirect_to,
         "role": role,
+        "redirect_uri": redirect_uri,
         "iat": now,
         "exp": now + timedelta(minutes=10),
     }
     return jwt.encode(payload, settings.SECRET_KEY, algorithm=settings.JWT_ALGORITHM)
 
 
-def decode_oauth_state(
+def _decode_oauth_state_payload(
     state: str,
     expected_purpose: str = "github_oauth_state",
-) -> tuple[Optional[str], Optional[str]]:
-    """Verify and extract redirect path and role from a signed OAuth state token."""
+) -> tuple[Optional[str], Optional[str], Optional[str]]:
+    """Verify and extract redirect path, role, and OAuth callback URI from a signed state token."""
     try:
         payload = jwt.decode(state, settings.SECRET_KEY, algorithms=[settings.JWT_ALGORITHM])
     except jwt.PyJWTError:
@@ -246,17 +248,30 @@ def decode_oauth_state(
     safe_redirect = validate_safe_redirect(redirect_raw) if isinstance(redirect_raw, str) else None
     role_raw = payload.get("role")
     role = role_raw if role_raw in {"student", "mentor"} else None
+    redirect_uri_raw = payload.get("redirect_uri")
+    redirect_uri = redirect_uri_raw if isinstance(redirect_uri_raw, str) and redirect_uri_raw else None
+    return safe_redirect, role, redirect_uri
+
+
+def decode_oauth_state(
+    state: str,
+    expected_purpose: str = "github_oauth_state",
+) -> tuple[Optional[str], Optional[str]]:
+    """Verify and extract redirect path and role from a signed OAuth state token."""
+    safe_redirect, role, _ = _decode_oauth_state_payload(state, expected_purpose=expected_purpose)
     return safe_redirect, role
 
 
 # --- GitHub OAuth Endpoints ---
 @auth_router.get("/github/login")
 async def github_login(
+    request: Request,
     role: Optional[str] = None,
     redirect: Optional[str] = None,
     state: Optional[str] = None,
 ):
     """Redirect user to GitHub OAuth authorize screen with signed or caller-provided state."""
+    callback_uri = resolve_redirect_uri(settings.GITHUB_REDIRECT_URI, request)
     if state is not None:
         if not settings.GITHUB_CLIENT_ID:
             raise HTTPException(
@@ -269,11 +284,11 @@ async def github_login(
     else:
         safe_redirect = validate_safe_redirect(redirect)
         safe_role = role if role in {"student", "mentor"} else None
-        state_token = create_oauth_state(safe_redirect, safe_role)
+        state_token = create_oauth_state(safe_redirect, safe_role, redirect_uri=callback_uri)
     github_auth_url = (
         "https://github.com/login/oauth/authorize"
         f"?client_id={settings.GITHUB_CLIENT_ID}"
-        f"&redirect_uri={quote(settings.GITHUB_REDIRECT_URI, safe=':/')}"
+        f"&redirect_uri={quote(callback_uri, safe=':/')}"
         "&scope=read:user%20public_repo"
         f"&state={quote(state_token, safe='')}"
     )
@@ -282,6 +297,7 @@ async def github_login(
 
 @auth_router.get("/github/callback", response_model=TokenResponse)
 async def github_callback(
+    request: Request,
     code: str,
     state: Optional[str] = None,
     db: AsyncSession = Depends(get_db),
@@ -289,15 +305,17 @@ async def github_callback(
     """Exchange GitHub OAuth code for access token, upsert user, and return JWT."""
     redirect_to: Optional[str] = None
     role: Optional[str] = None
+    state_redirect_uri: Optional[str] = None
     if state is not None:
-        redirect_to, role = decode_oauth_state(state)
+        redirect_to, role, state_redirect_uri = _decode_oauth_state_payload(state)
 
+    callback_uri = state_redirect_uri or resolve_redirect_uri(settings.GITHUB_REDIRECT_URI, request)
     token_url = "https://github.com/login/oauth/access_token"
     token_payload = {
         "client_id": settings.GITHUB_CLIENT_ID,
         "client_secret": settings.GITHUB_CLIENT_SECRET,
         "code": code,
-        "redirect_uri": settings.GITHUB_REDIRECT_URI,
+        "redirect_uri": callback_uri,
     }
 
     async with httpx.AsyncClient() as client:
@@ -380,6 +398,7 @@ async def github_callback(
 # --- Google OAuth Endpoints (Mentor Sign-In) ---
 @auth_router.get("/google/login")
 async def google_login(
+    request: Request,
     role: Optional[str] = "mentor",
     redirect: Optional[str] = None,
     state: Optional[str] = None,
@@ -391,6 +410,7 @@ async def google_login(
             detail="Google OAuth is not configured",
         )
 
+    callback_uri = resolve_redirect_uri(settings.GOOGLE_REDIRECT_URI, request)
     if state is not None:
         if len(state) < 16 or len(state) > 128:
             raise HTTPException(status_code=400, detail="Invalid OAuth state")
@@ -402,12 +422,13 @@ async def google_login(
             safe_redirect,
             safe_role,
             purpose="google_oauth_state",
+            redirect_uri=callback_uri,
         )
 
     google_auth_url = "https://accounts.google.com/o/oauth2/v2/auth?" + urlencode(
         {
             "client_id": settings.GOOGLE_CLIENT_ID,
-            "redirect_uri": settings.GOOGLE_REDIRECT_URI,
+            "redirect_uri": callback_uri,
             "response_type": "code",
             "scope": "openid email profile",
             "access_type": "online",
@@ -420,6 +441,7 @@ async def google_login(
 
 @auth_router.get("/google/callback", response_model=TokenResponse)
 async def google_callback(
+    request: Request,
     code: str,
     state: Optional[str] = None,
     db: AsyncSession = Depends(get_db),
@@ -433,14 +455,16 @@ async def google_callback(
 
     redirect_to: Optional[str] = None
     role: Optional[str] = "mentor"
+    state_redirect_uri: Optional[str] = None
     if state is not None:
-        redirect_to, parsed_role = decode_oauth_state(
+        redirect_to, parsed_role, state_redirect_uri = _decode_oauth_state_payload(
             state,
             expected_purpose="google_oauth_state",
         )
         if parsed_role:
             role = parsed_role
 
+    callback_uri = state_redirect_uri or resolve_redirect_uri(settings.GOOGLE_REDIRECT_URI, request)
     async with httpx.AsyncClient() as client:
         token_res = await client.post(
             "https://oauth2.googleapis.com/token",
@@ -448,7 +472,7 @@ async def google_callback(
                 "client_id": settings.GOOGLE_CLIENT_ID,
                 "client_secret": settings.GOOGLE_CLIENT_SECRET,
                 "code": code,
-                "redirect_uri": settings.GOOGLE_REDIRECT_URI,
+                "redirect_uri": callback_uri,
                 "grant_type": "authorization_code",
             },
             headers={"Accept": "application/json"},

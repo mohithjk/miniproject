@@ -1,15 +1,16 @@
 """Plan management router for viewing, editing, and approving project dependency trees."""
 from graphlib import CycleError, TopologicalSorter
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth import get_current_user, require_member
+from app.config import settings
 from app.db import get_db
 from app.models import Edge, Event, Job, Member, Node, Project, User
 from app.schemas import PlanApproveResponse, PlanNodeSchema, PlanSchema, RoleEnum
-from app.services.jobs import get_or_generate_draft_plan
+from app.services.jobs import drain_pending_jobs_in_background, get_or_generate_draft_plan
 from app.services.notify import notify_role_unlocked
 
 router = APIRouter(prefix="/projects/{id}/plan", tags=["plan"])
@@ -282,6 +283,7 @@ async def approve_plan(
 @router.post("/retry")
 async def retry_plan(
     id: int,
+    background_tasks: BackgroundTasks,
     project: Project = Depends(require_member),
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
@@ -318,6 +320,9 @@ async def retry_plan(
     )
     await db.commit()
     await db.refresh(job)
+
+    if settings.INLINE_WORKER:
+        background_tasks.add_task(drain_pending_jobs_in_background, 5)
 
     return {
         "status": "plan_retry_queued",

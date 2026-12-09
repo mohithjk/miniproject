@@ -624,6 +624,14 @@ async def run_worker_until_empty(db: AsyncSession, max_jobs: int = 50) -> int:
     return processed
 
 
+async def drain_pending_jobs_in_background(max_jobs: int = 10) -> int:
+    """Open a fresh DB session and drain pending jobs (used by serverless/inline worker mode)."""
+    from app.db import AsyncSessionLocal
+
+    async with AsyncSessionLocal() as session:
+        return await run_worker_until_empty(session, max_jobs=max_jobs)
+
+
 async def regenerate_draft_plan_for_project(
     project: Project,
     db: AsyncSession,

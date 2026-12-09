@@ -1,5 +1,7 @@
 """GitHub API integration service for fetching repository content, commits, and registering webhooks."""
+import base64
 from typing import Any, Optional
+from urllib.parse import urlsplit
 
 import httpx
 from fastapi import HTTPException, status
@@ -14,6 +16,150 @@ def _headers(token: str) -> dict[str, str]:
         "User-Agent": "AI-Project-Coordinator",
         "X-GitHub-Api-Version": "2022-11-28",
     }
+
+
+def _extract_github_error(response: httpx.Response, fallback: str) -> str:
+    try:
+        data = response.json()
+        if isinstance(data, dict):
+            errors = data.get("errors")
+            if isinstance(errors, list) and errors:
+                first = errors[0]
+                if isinstance(first, dict) and first.get("message"):
+                    return str(first["message"])
+            if data.get("message"):
+                return str(data["message"])
+    except ValueError:
+        pass
+    return fallback
+
+
+async def list_user_repos(token: str) -> list[dict[str, Any]]:
+    """List repositories accessible to the authenticated GitHub user."""
+    url = f"{GITHUB_API_BASE}/user/repos"
+    params = {
+        "sort": "updated",
+        "direction": "desc",
+        "per_page": 100,
+        "affiliation": "owner,collaborator,organization_member",
+    }
+    async with httpx.AsyncClient(timeout=20) as client:
+        response = await client.get(url, headers=_headers(token), params=params)
+        if response.status_code == status.HTTP_200_OK:
+            repos = response.json()
+            return [
+                {
+                    "id": repo["id"],
+                    "name": repo["name"],
+                    "full_name": repo["full_name"],
+                    "owner": repo["owner"]["login"],
+                    "description": repo.get("description") or "",
+                    "private": bool(repo.get("private", False)),
+                    "default_branch": repo.get("default_branch") or "main",
+                    "html_url": repo.get("html_url") or "",
+                    "language": repo.get("language"),
+                    "updated_at": repo.get("updated_at"),
+                }
+                for repo in repos
+                if isinstance(repo, dict) and repo.get("owner")
+            ]
+        if response.status_code == status.HTTP_401_UNAUTHORIZED:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="GitHub session expired. Please sign in again with GitHub.",
+            )
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=_extract_github_error(
+                response,
+                f"GitHub API error listing repositories ({response.status_code})",
+            ),
+        )
+
+
+async def create_repository(
+    token: str,
+    name: str,
+    description: str = "",
+    private: bool = False,
+) -> dict[str, Any]:
+    """Create a new GitHub repository under the authenticated user's account."""
+    url = f"{GITHUB_API_BASE}/user/repos"
+    payload = {
+        "name": name,
+        "description": description,
+        "private": private,
+        "auto_init": False,
+    }
+    async with httpx.AsyncClient(timeout=20) as client:
+        response = await client.post(url, headers=_headers(token), json=payload)
+        if response.status_code in (status.HTTP_201_CREATED, status.HTTP_200_OK):
+            repo = response.json()
+            return {
+                "id": repo["id"],
+                "name": repo["name"],
+                "full_name": repo["full_name"],
+                "owner": repo["owner"]["login"],
+                "description": repo.get("description") or "",
+                "private": bool(repo.get("private", False)),
+                "default_branch": repo.get("default_branch") or "main",
+                "html_url": repo.get("html_url") or "",
+            }
+        if response.status_code == status.HTTP_401_UNAUTHORIZED:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="GitHub session expired. Please sign in again with GitHub.",
+            )
+        if response.status_code == status.HTTP_403_FORBIDDEN:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=_extract_github_error(
+                    response,
+                    "GitHub token does not have permission to create this repository (try creating a public repository).",
+                ),
+            )
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=_extract_github_error(
+                response,
+                f"Could not create GitHub repository ({response.status_code})",
+            ),
+        )
+
+
+async def create_or_update_readme(
+    token: str,
+    repo_owner: str,
+    repo_name: str,
+    content: str,
+    message: str = "docs: add README.md for CodeCanopy project plan",
+) -> dict[str, Any]:
+    """Create or update README.md in the target GitHub repository."""
+    url = f"{GITHUB_API_BASE}/repos/{repo_owner}/{repo_name}/contents/README.md"
+    encoded_content = base64.b64encode(content.encode("utf-8")).decode("ascii")
+    payload: dict[str, Any] = {
+        "message": message,
+        "content": encoded_content,
+    }
+
+    async with httpx.AsyncClient(timeout=20) as client:
+        existing = await client.get(url, headers=_headers(token))
+        if existing.status_code == status.HTTP_200_OK:
+            existing_data = existing.json()
+            if isinstance(existing_data, dict) and existing_data.get("sha"):
+                payload["sha"] = existing_data["sha"]
+
+        response = await client.put(url, headers=_headers(token), json=payload)
+        if response.status_code in (status.HTTP_200_OK, status.HTTP_201_CREATED):
+            return response.json()
+
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=_extract_github_error(
+                response,
+                f"Failed to commit README.md to GitHub ({response.status_code})",
+            ),
+        )
 
 
 async def fetch_readme(token: str, repo_owner: str, repo_name: str) -> Optional[str]:
@@ -128,6 +274,78 @@ async def fetch_commit(token: str, repo_owner: str, repo_name: str, sha: str) ->
         )
 
 
+async def list_recent_commits(
+    token: str,
+    repo_owner: str,
+    repo_name: str,
+    limit: int = 15,
+) -> list[dict[str, Any]]:
+    """Fetch the most recent pushed commits from a GitHub repository."""
+    url = f"{GITHUB_API_BASE}/repos/{repo_owner}/{repo_name}/commits"
+    async with httpx.AsyncClient(timeout=20) as client:
+        response = await client.get(url, headers=_headers(token), params={"per_page": min(max(1, limit), 30)})
+        if response.status_code == status.HTTP_200_OK:
+            items = response.json()
+            commits: list[dict[str, Any]] = []
+            for item in items:
+                if not isinstance(item, dict) or not item.get("sha"):
+                    continue
+                commit_obj = item.get("commit") or {}
+                author_obj = item.get("author") or {}
+                commit_author = commit_obj.get("author") or {}
+                commits.append(
+                    {
+                        "sha": item["sha"],
+                        "message": commit_obj.get("message") or "",
+                        "author_login": author_obj.get("login") or commit_author.get("name"),
+                        "committed_at": commit_author.get("date"),
+                    }
+                )
+            return commits
+        if response.status_code == status.HTTP_409_CONFLICT:
+            # Empty repository (no commits yet)
+            return []
+        if response.status_code == status.HTTP_401_UNAUTHORIZED:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="GitHub session expired. Please sign in again with GitHub.",
+            )
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=_extract_github_error(
+                response,
+                f"GitHub API error fetching recent commits ({response.status_code})",
+            ),
+        )
+
+
+async def fetch_latest_workflow_status(
+    token: str,
+    repo_owner: str,
+    repo_name: str,
+) -> Optional[dict[str, Any]]:
+    """Fetch the latest GitHub Actions workflow run status if CI is configured."""
+    url = f"{GITHUB_API_BASE}/repos/{repo_owner}/{repo_name}/actions/runs"
+    try:
+        async with httpx.AsyncClient(timeout=15) as client:
+            response = await client.get(url, headers=_headers(token), params={"per_page": 5})
+            if response.status_code != status.HTTP_200_OK:
+                return None
+            runs = response.json().get("workflow_runs") or []
+            if not runs:
+                return None
+            latest = runs[0]
+            return {
+                "name": latest.get("name") or "CI",
+                "status": latest.get("status") or "unknown",
+                "conclusion": latest.get("conclusion"),
+                "head_sha": latest.get("head_sha"),
+                "html_url": latest.get("html_url"),
+            }
+    except httpx.HTTPError:
+        return None
+
+
 async def register_webhook(
     token: str,
     repo_owner: str,
@@ -149,6 +367,9 @@ async def register_webhook(
         },
     }
 
+    parsed_webhook = urlsplit(webhook_url)
+    is_local_webhook = parsed_webhook.hostname in {"localhost", "127.0.0.1", "0.0.0.0"}
+
     async with httpx.AsyncClient() as client:
         response = await client.post(url, headers=_headers(token), json=payload)
         if response.status_code in (status.HTTP_201_CREATED, status.HTTP_200_OK):
@@ -156,6 +377,16 @@ async def register_webhook(
 
         if response.status_code == status.HTTP_422_UNPROCESSABLE_ENTITY:
             return {"status": "already_exists", "message": "Hook already configured"}
+
+        if is_local_webhook and response.status_code in (
+            status.HTTP_400_BAD_REQUEST,
+            status.HTTP_403_FORBIDDEN,
+            status.HTTP_404_NOT_FOUND,
+        ):
+            return {
+                "status": "skipped_local",
+                "message": "Skipped GitHub webhook registration for localhost URL",
+            }
 
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
